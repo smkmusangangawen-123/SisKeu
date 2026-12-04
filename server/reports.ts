@@ -1,0 +1,1449 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  ImageRun,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
+import PDFDocument from 'pdfkit';
+import * as XLSX from 'xlsx';
+import type {
+  CampusNumber,
+  ClassRecapRow,
+  IntegratedStudentSummary,
+  PaymentStatus,
+  ReportScope,
+  SchoolProfile,
+  StudentReportLineItem,
+} from '../src/types/finance';
+import { computePaymentStatus, formatRupiah } from '../src/utils/financeRules';
+import type { AuthenticatedUser } from './auth';
+import { db } from './db';
+
+export interface ReportFilterParams {
+  scope?: ReportScope;
+  month?: number | null;
+  year?: number | null;
+  campus?: CampusNumber | null;
+  majorId?: number | null;
+  classId?: number | null;
+  status?: PaymentStatus | null;
+  studentId?: number | null;
+}
+
+export interface IntegratedReportResult {
+  scope: ReportScope;
+  filters: ReportFilterParams;
+  students: IntegratedStudentSummary[];
+  classRecap: ClassRecapRow[];
+  totals: {
+    studentCount: number;
+    ppdbUniformTotal: number;
+    ppdbScholarshipTotal: number;
+    ppdbNetTotal: number;
+    ppdbPaidTotal: number;
+    sppTotal: number;
+    sppPaidTotal: number;
+    pengembanganTotal: number;
+    pengembanganPaidTotal: number;
+    grandBillTotal: number;
+    grandPaidTotal: number;
+    grandRemainingTotal: number;
+  };
+}
+
+export function getSchoolProfile(): SchoolProfile {
+  const row = db.prepare('SELECT * FROM school_profile WHERE id = 1').get() as Record<string, unknown>;
+  return {
+    id: Number(row.id),
+    schoolName: String(row.school_name || ''),
+    foundationName: String(row.foundation_name || ''),
+    npsn: String(row.npsn || ''),
+    address: String(row.address || ''),
+    phone: String(row.phone || ''),
+    email: String(row.email || ''),
+    website: String(row.website || ''),
+    city: String(row.city || ''),
+    headmasterName: String(row.headmaster_name || ''),
+    headmasterNip: String(row.headmaster_nip || ''),
+    mainTreasurerName: String(row.main_treasurer_name || ''),
+    mainTreasurerNip: String(row.main_treasurer_nip || ''),
+    logoData: row.logo_data ? String(row.logo_data) : null,
+    headmasterSignatureData: row.headmaster_signature_data
+      ? String(row.headmaster_signature_data)
+      : null,
+    treasurerSignatureData: row.treasurer_signature_data
+      ? String(row.treasurer_signature_data)
+      : null,
+    stampData: row.stamp_data ? String(row.stamp_data) : null,
+    updatedAt: String(row.updated_at || ''),
+  };
+}
+
+export function getScopeMeta(scope: ReportScope): {
+  classTitle: string;
+  studentTitle: string;
+  treasurerTitle: string;
+} {
+  switch (scope) {
+    case 'ppdb':
+      return {
+        classTitle: 'LAPORAN REKAPITULASI PPDB & SERAGAM PER KELAS',
+        studentTitle: 'KARTU TAGIHAN PPDB & SERAGAM SISWA',
+        treasurerTitle: 'Bendahara PPDB',
+      };
+    case 'spp_1':
+      return {
+        classTitle: 'LAPORAN REKAPITULASI SPP KAMPUS 1 PER KELAS',
+        studentTitle: 'KARTU TAGIHAN SPP SISWA (KAMPUS 1)',
+        treasurerTitle: 'Bendahara SPP Kampus 1',
+      };
+    case 'spp_2':
+      return {
+        classTitle: 'LAPORAN REKAPITULASI SPP KAMPUS 2 PER KELAS',
+        studentTitle: 'KARTU TAGIHAN SPP SISWA (KAMPUS 2)',
+        treasurerTitle: 'Bendahara SPP Kampus 2',
+      };
+    case 'pengembangan':
+      return {
+        classTitle: 'LAPORAN REKAPITULASI DANA PENGEMBANGAN PER KELAS',
+        studentTitle: 'KARTU TAGIHAN DANA PENGEMBANGAN SISWA',
+        treasurerTitle: 'Bendahara Pengembangan',
+      };
+    case 'terpadu':
+    default:
+      return {
+        classTitle: 'LAPORAN REKAPITULASI TAGIHAN KEUANGAN TERPADU PER KELAS',
+        studentTitle: 'KARTU TAGIHAN & RINCIAN KEUANGAN TERPADU SISWA',
+        treasurerTitle: 'Bendahara Utama',
+      };
+  }
+}
+
+export function queryIntegratedReport(
+  filters: ReportFilterParams,
+  requestingUser: AuthenticatedUser
+): IntegratedReportResult {
+  const scope: ReportScope = filters.scope || 'terpadu';
+  const effectiveFilters: ReportFilterParams = { ...filters, scope };
+
+  // Enforce strict campus locks
+  if (scope === 'spp_1' || requestingUser.role === 'bendahara_spp_1') {
+    effectiveFilters.campus = 1;
+  } else if (scope === 'spp_2' || requestingUser.role === 'bendahara_spp_2') {
+    effectiveFilters.campus = 2;
+  }
+
+  const conditions: string[] = ["s.status = 'aktif'"];
+  const params: unknown[] = [];
+
+  if (effectiveFilters.campus) {
+    conditions.push('s.campus = ?');
+    params.push(effectiveFilters.campus);
+  }
+  if (effectiveFilters.majorId) {
+    conditions.push('s.major_id = ?');
+    params.push(effectiveFilters.majorId);
+  }
+  if (effectiveFilters.classId) {
+    conditions.push('s.class_id = ?');
+    params.push(effectiveFilters.classId);
+  }
+  if (effectiveFilters.studentId) {
+    conditions.push('s.id = ?');
+    params.push(effectiveFilters.studentId);
+  }
+  if (scope === 'ppdb') {
+    conditions.push('(s.is_ppdb_new = 1 OR EXISTS (SELECT 1 FROM ppdb_orders po WHERE po.student_id = s.id))');
+  }
+
+  const studentRows = db
+    .prepare(
+      `SELECT s.id, s.nisn, s.nis, s.full_name, s.campus, s.class_id, c.name as class_name,
+              s.major_id, m.code as major_code, m.name as major_name
+       FROM students s
+       JOIN classes c ON c.id = s.class_id
+       JOIN majors m ON m.id = s.major_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY s.campus ASC, c.name ASC, s.full_name ASC`
+    )
+    .all(...params) as {
+    id: number;
+    nisn: string;
+    nis: string;
+    full_name: string;
+    campus: CampusNumber;
+    class_id: number;
+    class_name: string;
+    major_id: number;
+    major_code: string;
+    major_name: string;
+  }[];
+
+  const billWhere: string[] = [];
+  const billParams: unknown[] = [];
+  if (effectiveFilters.month) {
+    billWhere.push('(b.billing_month = ? OR b.billing_month IS NULL)');
+    billParams.push(effectiveFilters.month);
+  }
+  if (effectiveFilters.year) {
+    billWhere.push('b.billing_year = ?');
+    billParams.push(effectiveFilters.year);
+  }
+  const billWhereSql = billWhere.length > 0 ? `WHERE ${billWhere.join(' AND ')}` : '';
+
+  const allBills = db
+    .prepare(
+      `SELECT b.student_id, b.bill_type, b.title, b.billing_month, b.billing_year,
+              b.amount, b.paid_amount, b.status, b.due_date
+       FROM bills b
+       ${billWhereSql}
+       ORDER BY b.billing_year ASC, b.billing_month ASC, b.id ASC`
+    )
+    .all(...billParams) as {
+    student_id: number;
+    bill_type: 'spp' | 'pengembangan';
+    title: string;
+    billing_month: number | null;
+    billing_year: number;
+    amount: number;
+    paid_amount: number;
+    status: PaymentStatus;
+    due_date: string;
+  }[];
+
+  const ppdbOrders = db
+    .prepare(
+      `SELECT id, student_id, total_uniform_amount, scholarship_name,
+              scholarship_amount, net_bill_amount, paid_amount, status
+       FROM ppdb_orders`
+    )
+    .all() as {
+    id: number;
+    student_id: number;
+    total_uniform_amount: number;
+    scholarship_name: string;
+    scholarship_amount: number;
+    net_bill_amount: number;
+    paid_amount: number;
+    status: PaymentStatus;
+  }[];
+
+  const ppdbOrderItems = db
+    .prepare(
+      `SELECT i.order_id, u.name as uniform_name, i.size, i.quantity, i.unit_price, i.subtotal
+       FROM ppdb_order_items i
+       JOIN uniform_items u ON u.id = i.uniform_item_id`
+    )
+    .all() as {
+    order_id: number;
+    uniform_name: string;
+    size: string;
+    quantity: number;
+    unit_price: number;
+    subtotal: number;
+  }[];
+
+  const ppdbOrderByStudent = new Map(ppdbOrders.map((r) => [r.student_id, r]));
+  const itemsByOrder = new Map<number, typeof ppdbOrderItems>();
+  for (const item of ppdbOrderItems) {
+    const arr = itemsByOrder.get(item.order_id) || [];
+    arr.push(item);
+    itemsByOrder.set(item.order_id, arr);
+  }
+
+  const sppByStudent = new Map<number, typeof allBills>();
+  const pengByStudent = new Map<number, typeof allBills>();
+  for (const b of allBills) {
+    if (b.bill_type === 'spp') {
+      const arr = sppByStudent.get(b.student_id) || [];
+      arr.push(b);
+      sppByStudent.set(b.student_id, arr);
+    } else {
+      const arr = pengByStudent.get(b.student_id) || [];
+      arr.push(b);
+      pengByStudent.set(b.student_id, arr);
+    }
+  }
+
+  const includePpdb = scope === 'ppdb' || scope === 'terpadu';
+  const includeSpp = scope === 'spp_1' || scope === 'spp_2' || scope === 'terpadu';
+  const includePengembangan = scope === 'pengembangan' || scope === 'terpadu';
+
+  let summaries: IntegratedStudentSummary[] = studentRows.map((st) => {
+    const ppdbOrder = ppdbOrderByStudent.get(st.id);
+    const ppdbUniformTotal = includePpdb ? ppdbOrder?.total_uniform_amount || 0 : 0;
+    const ppdbScholarshipTotal = includePpdb ? ppdbOrder?.scholarship_amount || 0 : 0;
+    const ppdbScholarshipName = includePpdb ? ppdbOrder?.scholarship_name || '' : '';
+    const ppdbNetTotal = includePpdb ? ppdbOrder?.net_bill_amount || 0 : 0;
+    const ppdbPaidTotal = includePpdb ? ppdbOrder?.paid_amount || 0 : 0;
+
+    const sppBills = includeSpp ? sppByStudent.get(st.id) || [] : [];
+    const sppTotal = sppBills.reduce((s, b) => s + b.amount, 0);
+    const sppPaidTotal = sppBills.reduce((s, b) => s + b.paid_amount, 0);
+
+    const pengBills = includePengembangan ? pengByStudent.get(st.id) || [] : [];
+    const pengembanganTotal = pengBills.reduce((s, b) => s + b.amount, 0);
+    const pengembanganPaidTotal = pengBills.reduce((s, b) => s + b.paid_amount, 0);
+
+    const grandBillTotal = ppdbNetTotal + sppTotal + pengembanganTotal;
+    const grandPaidTotal = ppdbPaidTotal + sppPaidTotal + pengembanganPaidTotal;
+    const grandRemainingTotal = Math.max(0, grandBillTotal - grandPaidTotal);
+    const overallStatus = computePaymentStatus(grandBillTotal, grandPaidTotal);
+
+    const lineItems: StudentReportLineItem[] = [];
+    if (scope === 'ppdb') {
+      const items = ppdbOrder ? itemsByOrder.get(ppdbOrder.id) || [] : [];
+      items.forEach((it) => {
+        lineItems.push({
+          label: `${it.uniform_name} (Ukuran ${it.size})`,
+          sublabel: `${it.quantity} × ${formatRupiah(it.unit_price)}`,
+          amount: it.subtotal,
+          discount: 0,
+          netAmount: it.subtotal,
+          paidAmount: 0,
+          remainingAmount: it.subtotal,
+          status: overallStatus,
+        });
+      });
+      if (ppdbScholarshipTotal > 0) {
+        lineItems.push({
+          label: `Potongan Beasiswa: ${ppdbScholarshipName || 'Beasiswa PPDB'}`,
+          sublabel: 'Pengurang total biaya seragam',
+          amount: 0,
+          discount: ppdbScholarshipTotal,
+          netAmount: -ppdbScholarshipTotal,
+          paidAmount: 0,
+          remainingAmount: 0,
+          status: overallStatus,
+        });
+      }
+    } else if (scope === 'spp_1' || scope === 'spp_2') {
+      sppBills.forEach((b) => {
+        lineItems.push({
+          label: b.title,
+          sublabel: `Jatuh tempo ${b.due_date}`,
+          amount: b.amount,
+          netAmount: b.amount,
+          paidAmount: b.paid_amount,
+          remainingAmount: Math.max(0, b.amount - b.paid_amount),
+          status: b.status,
+        });
+      });
+    } else if (scope === 'pengembangan') {
+      pengBills.forEach((b) => {
+        lineItems.push({
+          label: b.title,
+          sublabel: `Jatuh tempo ${b.due_date}`,
+          amount: b.amount,
+          netAmount: b.amount,
+          paidAmount: b.paid_amount,
+          remainingAmount: Math.max(0, b.amount - b.paid_amount),
+          status: b.status,
+        });
+      });
+    } else {
+      if (ppdbUniformTotal > 0 || ppdbNetTotal > 0) {
+        lineItems.push({
+          label: 'PPDB & Seragam Siswa Baru',
+          sublabel:
+            ppdbScholarshipTotal > 0
+              ? `Bruto ${formatRupiah(ppdbUniformTotal)} · Beasiswa -${formatRupiah(ppdbScholarshipTotal)}`
+              : 'Paket seragam & atribut',
+          amount: ppdbUniformTotal,
+          discount: ppdbScholarshipTotal,
+          netAmount: ppdbNetTotal,
+          paidAmount: ppdbPaidTotal,
+          remainingAmount: Math.max(0, ppdbNetTotal - ppdbPaidTotal),
+          status: computePaymentStatus(ppdbNetTotal, ppdbPaidTotal),
+        });
+      }
+      if (sppTotal > 0) {
+        lineItems.push({
+          label: `Tagihan SPP Bulanan (${sppBills.length} bulan)`,
+          sublabel: `Kampus ${st.campus}`,
+          amount: sppTotal,
+          netAmount: sppTotal,
+          paidAmount: sppPaidTotal,
+          remainingAmount: Math.max(0, sppTotal - sppPaidTotal),
+          status: computePaymentStatus(sppTotal, sppPaidTotal),
+        });
+      }
+      if (pengembanganTotal > 0) {
+        lineItems.push({
+          label: `Dana Pengembangan & Kegiatan (${pengBills.length} item)`,
+          sublabel: 'Gedung, lab & kegiatan',
+          amount: pengembanganTotal,
+          netAmount: pengembanganTotal,
+          paidAmount: pengembanganPaidTotal,
+          remainingAmount: Math.max(0, pengembanganTotal - pengembanganPaidTotal),
+          status: computePaymentStatus(pengembanganTotal, pengembanganPaidTotal),
+        });
+      }
+    }
+
+    return {
+      studentId: st.id,
+      nisn: st.nisn,
+      nis: st.nis,
+      fullName: st.full_name,
+      campus: st.campus,
+      classId: st.class_id,
+      className: st.class_name,
+      majorId: st.major_id,
+      majorCode: st.major_code,
+      majorName: st.major_name,
+      ppdbUniformTotal,
+      ppdbScholarshipTotal,
+      ppdbScholarshipName,
+      ppdbNetTotal,
+      ppdbPaidTotal,
+      sppTotal,
+      sppPaidTotal,
+      pengembanganTotal,
+      pengembanganPaidTotal,
+      grandBillTotal,
+      grandPaidTotal,
+      grandRemainingTotal,
+      overallStatus,
+      lineItems,
+    };
+  });
+
+  if (effectiveFilters.status) {
+    summaries = summaries.filter((s) => s.overallStatus === effectiveFilters.status);
+  }
+
+  const classMap = new Map<number, ClassRecapRow>();
+  for (const s of summaries) {
+    let row = classMap.get(s.classId);
+    if (!row) {
+      row = {
+        classId: s.classId,
+        className: s.className,
+        campus: s.campus,
+        majorName: s.majorName,
+        studentCount: 0,
+        ppdbNetTotal: 0,
+        ppdbScholarshipTotal: 0,
+        sppTotal: 0,
+        pengembanganTotal: 0,
+        grandBillTotal: 0,
+        grandPaidTotal: 0,
+        grandRemainingTotal: 0,
+        lunasCount: 0,
+        belumLunasCount: 0,
+      };
+      classMap.set(s.classId, row);
+    }
+    row.studentCount += 1;
+    row.ppdbNetTotal += s.ppdbNetTotal;
+    row.ppdbScholarshipTotal += s.ppdbScholarshipTotal;
+    row.sppTotal += s.sppTotal;
+    row.pengembanganTotal += s.pengembanganTotal;
+    row.grandBillTotal += s.grandBillTotal;
+    row.grandPaidTotal += s.grandPaidTotal;
+    row.grandRemainingTotal += s.grandRemainingTotal;
+    if (s.overallStatus === 'lunas') row.lunasCount += 1;
+    else row.belumLunasCount += 1;
+  }
+
+  const totals = summaries.reduce(
+    (acc, s) => {
+      acc.studentCount += 1;
+      acc.ppdbUniformTotal += s.ppdbUniformTotal;
+      acc.ppdbScholarshipTotal += s.ppdbScholarshipTotal;
+      acc.ppdbNetTotal += s.ppdbNetTotal;
+      acc.ppdbPaidTotal += s.ppdbPaidTotal;
+      acc.sppTotal += s.sppTotal;
+      acc.sppPaidTotal += s.sppPaidTotal;
+      acc.pengembanganTotal += s.pengembanganTotal;
+      acc.pengembanganPaidTotal += s.pengembanganPaidTotal;
+      acc.grandBillTotal += s.grandBillTotal;
+      acc.grandPaidTotal += s.grandPaidTotal;
+      acc.grandRemainingTotal += s.grandRemainingTotal;
+      return acc;
+    },
+    {
+      studentCount: 0,
+      ppdbUniformTotal: 0,
+      ppdbScholarshipTotal: 0,
+      ppdbNetTotal: 0,
+      ppdbPaidTotal: 0,
+      sppTotal: 0,
+      sppPaidTotal: 0,
+      pengembanganTotal: 0,
+      pengembanganPaidTotal: 0,
+      grandBillTotal: 0,
+      grandPaidTotal: 0,
+      grandRemainingTotal: 0,
+    }
+  );
+
+  return {
+    scope,
+    filters: effectiveFilters,
+    students: summaries,
+    classRecap: Array.from(classMap.values()),
+    totals,
+  };
+}
+
+function decodeDataUriBuffer(dataUri: string | null): Buffer | null {
+  if (!dataUri) return null;
+  const match = dataUri.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+  if (!match) return null;
+  try {
+    return Buffer.from(match[2], 'base64');
+  } catch {
+    return null;
+  }
+}
+
+function formatDateIndonesian(date = new Date()): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+}
+
+function statusLabel(status: PaymentStatus): string {
+  return status === 'lunas' ? 'Lunas' : status === 'cicilan' ? 'Cicilan' : 'Belum Lunas';
+}
+
+export function generateReportExcelBuffer(
+  report: IntegratedReportResult,
+  mode: 'class' | 'student',
+  school: SchoolProfile
+): Buffer {
+  const wb = XLSX.utils.book_new();
+  const meta = getScopeMeta(report.scope);
+  const title = mode === 'class' ? meta.classTitle : meta.studentTitle;
+
+  const headerRows: unknown[][] = [
+    [school.foundationName],
+    [school.schoolName],
+    [`${school.address} | Telp: ${school.phone} | Email: ${school.email}`],
+    [],
+    [title],
+    [`Tanggal Cetak: ${formatDateIndonesian()}`],
+    [],
+  ];
+
+  let bodyRows: unknown[][] = [];
+  if (mode === 'class') {
+    if (report.scope === 'ppdb') {
+      bodyRows = [
+        ['No', 'Kelas', 'Kampus', 'Jurusan', 'Jml Siswa', 'Beasiswa PPDB', 'Tagihan PPDB Netto', 'Sudah Dibayar', 'Sisa Tunggakan'],
+        ...report.classRecap.map((c, idx) => [
+          idx + 1, c.className, `Kampus ${c.campus}`, c.majorName, c.studentCount,
+          c.ppdbScholarshipTotal, c.ppdbNetTotal, c.grandPaidTotal, c.grandRemainingTotal,
+        ]),
+        ['', 'TOTAL KESELURUHAN', '', '', report.totals.studentCount, report.totals.ppdbScholarshipTotal, report.totals.ppdbNetTotal, report.totals.grandPaidTotal, report.totals.grandRemainingTotal],
+      ];
+    } else if (report.scope === 'spp_1' || report.scope === 'spp_2' || report.scope === 'pengembangan') {
+      const colLabel = report.scope === 'pengembangan' ? 'Tagihan Pengembangan' : 'Tagihan SPP';
+      bodyRows = [
+        ['No', 'Kelas', 'Kampus', 'Jurusan', 'Jml Siswa', colLabel, 'Sudah Dibayar', 'Sisa Tunggakan'],
+        ...report.classRecap.map((c, idx) => [
+          idx + 1, c.className, `Kampus ${c.campus}`, c.majorName, c.studentCount,
+          c.grandBillTotal, c.grandPaidTotal, c.grandRemainingTotal,
+        ]),
+        ['', 'TOTAL KESELURUHAN', '', '', report.totals.studentCount, report.totals.grandBillTotal, report.totals.grandPaidTotal, report.totals.grandRemainingTotal],
+      ];
+    } else {
+      bodyRows = [
+        ['No', 'Kelas', 'Kampus', 'Jurusan', 'Jml Siswa', 'PPDB Net', 'Beasiswa', 'Total SPP', 'Pengembangan', 'Total Tagihan', 'Sudah Dibayar', 'Sisa Tunggakan'],
+        ...report.classRecap.map((c, idx) => [
+          idx + 1, c.className, `Kampus ${c.campus}`, c.majorName, c.studentCount,
+          c.ppdbNetTotal, c.ppdbScholarshipTotal, c.sppTotal, c.pengembanganTotal,
+          c.grandBillTotal, c.grandPaidTotal, c.grandRemainingTotal,
+        ]),
+        ['', 'TOTAL KESELURUHAN', '', '', report.totals.studentCount, report.totals.ppdbNetTotal, report.totals.ppdbScholarshipTotal, report.totals.sppTotal, report.totals.pengembanganTotal, report.totals.grandBillTotal, report.totals.grandPaidTotal, report.totals.grandRemainingTotal],
+      ];
+    }
+  } else {
+    if (report.scope === 'ppdb') {
+      bodyRows = [
+        ['No', 'NISN', 'Nama Siswa', 'Kampus', 'Kelas', 'Seragam Bruto', 'Beasiswa', 'Tagihan Netto', 'Sudah Dibayar', 'Sisa Tunggakan', 'Status'],
+        ...report.students.map((s, idx) => [
+          idx + 1, s.nisn, s.fullName, `Kampus ${s.campus}`, s.className,
+          s.ppdbUniformTotal, s.ppdbScholarshipTotal, s.ppdbNetTotal, s.grandPaidTotal, s.grandRemainingTotal, statusLabel(s.overallStatus),
+        ]),
+        ['', '', 'TOTAL KESELURUHAN', '', '', report.totals.ppdbUniformTotal, report.totals.ppdbScholarshipTotal, report.totals.ppdbNetTotal, report.totals.grandPaidTotal, report.totals.grandRemainingTotal, ''],
+      ];
+    } else if (report.scope === 'spp_1' || report.scope === 'spp_2' || report.scope === 'pengembangan') {
+      const colLabel = report.scope === 'pengembangan' ? 'Tagihan Pengembangan' : 'Tagihan SPP';
+      bodyRows = [
+        ['No', 'NISN', 'Nama Siswa', 'Kampus', 'Kelas', colLabel, 'Sudah Dibayar', 'Sisa Tunggakan', 'Status'],
+        ...report.students.map((s, idx) => [
+          idx + 1, s.nisn, s.fullName, `Kampus ${s.campus}`, s.className,
+          s.grandBillTotal, s.grandPaidTotal, s.grandRemainingTotal, statusLabel(s.overallStatus),
+        ]),
+        ['', '', 'TOTAL KESELURUHAN', '', '', report.totals.grandBillTotal, report.totals.grandPaidTotal, report.totals.grandRemainingTotal, ''],
+      ];
+    } else {
+      bodyRows = [
+        ['No', 'NISN', 'Nama Siswa', 'Kampus', 'Kelas', 'PPDB Net', 'Beasiswa', 'SPP', 'Pengembangan', 'Total Tagihan', 'Sudah Dibayar', 'Sisa Tunggakan', 'Status'],
+        ...report.students.map((s, idx) => [
+          idx + 1, s.nisn, s.fullName, `Kampus ${s.campus}`, s.className,
+          s.ppdbNetTotal, s.ppdbScholarshipTotal, s.sppTotal, s.pengembanganTotal,
+          s.grandBillTotal, s.grandPaidTotal, s.grandRemainingTotal, statusLabel(s.overallStatus),
+        ]),
+        ['', '', 'TOTAL KESELURUHAN', '', '', report.totals.ppdbNetTotal, report.totals.ppdbScholarshipTotal, report.totals.sppTotal, report.totals.pengembanganTotal, report.totals.grandBillTotal, report.totals.grandPaidTotal, report.totals.grandRemainingTotal, ''],
+      ];
+    }
+  }
+
+  const footerRows: unknown[][] = [
+    [],
+    [`${school.city}, ${formatDateIndonesian()}`],
+    ['Mengetahui Kepala Sekolah', '', '', '', '', '', meta.treasurerTitle],
+    [],
+    [],
+    [school.headmasterName, '', '', '', '', '', school.mainTreasurerName],
+    [school.headmasterNip, '', '', '', '', '', school.mainTreasurerNip],
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet([...headerRows, ...bodyRows, ...footerRows]);
+  ws['!cols'] = Array(13).fill({ wch: 18 });
+  XLSX.utils.book_append_sheet(wb, ws, mode === 'class' ? 'Rekap_Kelas' : 'Rincian_Siswa');
+  return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+}
+
+function drawPdfKopSurat(
+  doc: PDFKit.PDFDocument,
+  school: SchoolProfile,
+  margin: number,
+  topY: number
+): number {
+  const pageWidth = doc.page.width - margin * 2;
+  const logoBuf = decodeDataUriBuffer(school.logoData);
+  if (logoBuf) {
+    try {
+      doc.image(logoBuf, margin, topY, { width: 50, height: 50 });
+    } catch {
+      // ignore unsupported logo
+    }
+  }
+
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(9.5)
+    .fillColor('#334155')
+    .text(school.foundationName.toUpperCase(), margin + 56, topY + 2, {
+      align: 'center',
+      width: pageWidth - 56,
+    });
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(14)
+    .fillColor('#0F172A')
+    .text(school.schoolName.toUpperCase(), margin + 56, topY + 15, {
+      align: 'center',
+      width: pageWidth - 56,
+    });
+  doc
+    .font('Helvetica')
+    .fontSize(8)
+    .fillColor('#475569')
+    .text(
+      `${school.address} | NPSN: ${school.npsn} | Telp: ${school.phone}`,
+      margin + 56,
+      topY + 33,
+      { align: 'center', width: pageWidth - 56 }
+    )
+    .text(`${school.email} | ${school.website}`, margin + 56, topY + 44, {
+      align: 'center',
+      width: pageWidth - 56,
+    });
+
+  const lineY = topY + 58;
+  doc.moveTo(margin, lineY).lineTo(doc.page.width - margin, lineY).lineWidth(2).strokeColor('#0F172A').stroke();
+  doc.moveTo(margin, lineY + 3).lineTo(doc.page.width - margin, lineY + 3).lineWidth(0.75).strokeColor('#64748B').stroke();
+
+  return lineY + 14;
+}
+
+function drawPdfSignatures(
+  doc: PDFKit.PDFDocument,
+  school: SchoolProfile,
+  signer: AuthenticatedUser,
+  treasurerLabel: string,
+  startY: number,
+  margin: number
+) {
+  const leftX = margin + 12;
+  const rightX = doc.page.width - margin - 185;
+
+  doc
+    .font('Helvetica')
+    .fontSize(9)
+    .fillColor('#0F172A')
+    .text('Mengetahui,', leftX, startY)
+    .text('Kepala Sekolah', leftX, startY + 13);
+
+  doc
+    .text(`${school.city}, ${formatDateIndonesian()}`, rightX, startY)
+    .text(
+      signer.role === 'super_admin' ? treasurerLabel : `${treasurerLabel} (${signer.name})`,
+      rightX,
+      startY + 13
+    );
+
+  const hmSigBuf = decodeDataUriBuffer(school.headmasterSignatureData);
+  const stampBuf = decodeDataUriBuffer(school.stampData);
+  const trSigBuf = decodeDataUriBuffer(school.treasurerSignatureData);
+
+  if (stampBuf) {
+    try {
+      doc.image(stampBuf, leftX + 42, startY + 24, { width: 46, height: 46 });
+    } catch {
+      // ignore
+    }
+  }
+  if (hmSigBuf) {
+    try {
+      doc.image(hmSigBuf, leftX, startY + 28, { width: 92, height: 36 });
+    } catch {
+      // ignore
+    }
+  }
+  if (trSigBuf) {
+    try {
+      doc.image(trSigBuf, rightX, startY + 28, { width: 92, height: 36 });
+    } catch {
+      // ignore
+    }
+  }
+
+  const treasurerDisplayName =
+    signer.role === 'super_admin' ? school.mainTreasurerName : signer.name;
+  const treasurerDisplayNip =
+    signer.role === 'super_admin' ? school.mainTreasurerNip : signer.nipNiy;
+
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(9)
+    .text(school.headmasterName, leftX, startY + 72)
+    .font('Helvetica')
+    .fontSize(8.5)
+    .text(school.headmasterNip, leftX, startY + 85);
+
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(9)
+    .text(treasurerDisplayName, rightX, startY + 72)
+    .font('Helvetica')
+    .fontSize(8.5)
+    .text(treasurerDisplayNip, rightX, startY + 85);
+}
+
+export async function generateReportPdfBuffer(
+  report: IntegratedReportResult,
+  mode: 'class' | 'student',
+  school: SchoolProfile,
+  signer: AuthenticatedUser
+): Promise<Buffer> {
+  const meta = getScopeMeta(report.scope);
+
+  return new Promise((resolve, reject) => {
+    const isPerStudent = mode === 'student';
+    const margin = 36;
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: isPerStudent ? 'portrait' : 'landscape',
+      margin,
+    });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    if (isPerStudent) {
+      const students = report.students;
+      if (students.length === 0) {
+        const y = drawPdfKopSurat(doc, school, margin, 32);
+        doc.font('Helvetica-Bold').fontSize(11).text('Tidak ada data siswa yang sesuai filter.', margin, y + 20);
+        doc.end();
+        return;
+      }
+
+      const pageWidth = doc.page.width - margin * 2;
+
+      students.forEach((student, sIdx) => {
+        if (sIdx > 0) {
+          doc.addPage({ size: 'A4', layout: 'portrait', margin });
+        }
+
+        let y = drawPdfKopSurat(doc, school, margin, 30);
+
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(11)
+          .fillColor('#0F172A')
+          .text(meta.studentTitle, margin, y, { align: 'center', width: pageWidth });
+        y += 22;
+
+        // Student Identity Grid
+        doc.rect(margin, y, pageWidth, 46).fill('#F8FAFC').strokeColor('#CBD5E1').lineWidth(0.75).stroke();
+        doc.font('Helvetica').fontSize(8.5).fillColor('#475569');
+        doc.text('Nama Siswa', margin + 10, y + 8);
+        doc.text('NISN / NIS', margin + 10, y + 26);
+        doc.text('Kelas / Jurusan', margin + 275, y + 8);
+        doc.text('Lokasi Kampus', margin + 275, y + 26);
+
+        doc.font('Helvetica-Bold').fontSize(9).fillColor('#0F172A');
+        doc.text(`: ${student.fullName}`, margin + 78, y + 8);
+        doc.text(`: ${student.nisn} / ${student.nis}`, margin + 78, y + 26);
+        doc.text(`: ${student.className} (${student.majorCode})`, margin + 355, y + 8);
+        doc.text(`: Kampus ${student.campus}`, margin + 355, y + 26);
+
+        y += 58;
+
+        // Itemized Billing Table
+        const cols = [
+          { label: 'No', width: 28, align: 'center' as const },
+          { label: 'Uraian Tagihan / Item', width: 230, align: 'left' as const },
+          { label: 'Nominal', width: 88, align: 'right' as const },
+          { label: 'Terbayar', width: 88, align: 'right' as const },
+          { label: 'Sisa / Ket.', width: 89, align: 'right' as const },
+        ];
+
+        const drawHeader = (startY: number) => {
+          doc.rect(margin, startY, pageWidth, 22).fill('#0F172A');
+          let x = margin;
+          doc.font('Helvetica-Bold').fontSize(8).fillColor('#FFFFFF');
+          for (const c of cols) {
+            doc.text(c.label, x + 5, startY + 7, { width: c.width - 10, align: c.align });
+            x += c.width;
+          }
+          return startY + 22;
+        };
+
+        y = drawHeader(y);
+
+        const items = student.lineItems || [];
+        if (items.length === 0) {
+          doc.rect(margin, y, pageWidth, 24).strokeColor('#CBD5E1').stroke();
+          doc.font('Helvetica').fontSize(8.5).fillColor('#64748B').text(
+            'Belum ada rincian tagihan pada pos ini.',
+            margin + 8,
+            y + 8
+          );
+          y += 24;
+        } else {
+          items.forEach((item, idx) => {
+            const rowH = 22;
+            if (idx % 2 === 1) {
+              doc.rect(margin, y, pageWidth, rowH).fill('#F8FAFC');
+            }
+            doc.moveTo(margin, y + rowH).lineTo(margin + pageWidth, y + rowH).lineWidth(0.5).strokeColor('#CBD5E1').stroke();
+            let x = margin;
+            doc.font('Helvetica').fontSize(8).fillColor('#0F172A');
+            const vals = [
+              String(idx + 1),
+              item.sublabel ? `${item.label} (${item.sublabel})` : item.label,
+              item.discount && item.discount > 0 && item.netAmount < 0
+                ? `-${formatRupiah(item.discount)}`
+                : formatRupiah(item.netAmount),
+              report.scope === 'ppdb' ? '-' : formatRupiah(item.paidAmount),
+              report.scope === 'ppdb' ? '-' : formatRupiah(item.remainingAmount),
+            ];
+            cols.forEach((c, ci) => {
+              doc.text(vals[ci], x + 5, y + 7, {
+                width: c.width - 10,
+                align: c.align,
+                lineBreak: false,
+                ellipsis: true,
+              });
+              x += c.width;
+            });
+            y += rowH;
+          });
+        }
+
+        // Totals Summary Row
+        doc.rect(margin, y, pageWidth, 24).fill('#E2E8F0');
+        let tx = margin;
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0F172A');
+        const totalVals = [
+          '',
+          `TOTAL TAGIHAN (${statusLabel(student.overallStatus).toUpperCase()})`,
+          formatRupiah(student.grandBillTotal),
+          formatRupiah(student.grandPaidTotal),
+          formatRupiah(student.grandRemainingTotal),
+        ];
+        cols.forEach((c, ci) => {
+          doc.text(totalVals[ci], tx + 5, y + 7, { width: c.width - 10, align: c.align });
+          tx += c.width;
+        });
+        y += 40;
+
+        // Dual Signatures for EVERY single student card
+        const sigY = Math.min(Math.max(y, 580), doc.page.height - 130);
+        drawPdfSignatures(doc, school, signer, meta.treasurerTitle, sigY, margin);
+      });
+
+      doc.end();
+      return;
+    }
+
+    // Mode: Class Recap (Landscape)
+    const pageWidth = doc.page.width - margin * 2;
+    let y = drawPdfKopSurat(doc, school, margin, 30);
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor('#0F172A')
+      .text(meta.classTitle, margin, y, { align: 'center', width: pageWidth });
+    y += 22;
+
+    const cols =
+      report.scope === 'ppdb'
+        ? [
+            { label: 'No', width: 32, align: 'center' as const },
+            { label: 'Kelas', width: 120, align: 'left' as const },
+            { label: 'Kampus', width: 70, align: 'center' as const },
+            { label: 'Siswa', width: 55, align: 'center' as const },
+            { label: 'Beasiswa PPDB', width: 118, align: 'right' as const },
+            { label: 'Tagihan Netto', width: 125, align: 'right' as const },
+            { label: 'Terbayar', width: 125, align: 'right' as const },
+            { label: 'Sisa Tunggakan', width: 125, align: 'right' as const },
+          ]
+        : report.scope === 'spp_1' || report.scope === 'spp_2' || report.scope === 'pengembangan'
+        ? [
+            { label: 'No', width: 32, align: 'center' as const },
+            { label: 'Kelas', width: 150, align: 'left' as const },
+            { label: 'Kampus', width: 80, align: 'center' as const },
+            { label: 'Siswa', width: 65, align: 'center' as const },
+            { label: report.scope === 'pengembangan' ? 'Total Pengembangan' : 'Total Tagihan SPP', width: 148, align: 'right' as const },
+            { label: 'Sudah Dibayar', width: 148, align: 'right' as const },
+            { label: 'Sisa Tunggakan', width: 147, align: 'right' as const },
+          ]
+        : [
+            { label: 'No', width: 28, align: 'center' as const },
+            { label: 'Kelas', width: 85, align: 'left' as const },
+            { label: 'Kampus', width: 55, align: 'center' as const },
+            { label: 'Siswa', width: 42, align: 'center' as const },
+            { label: 'PPDB Net', width: 82, align: 'right' as const },
+            { label: 'Beasiswa', width: 80, align: 'right' as const },
+            { label: 'Total SPP', width: 86, align: 'right' as const },
+            { label: 'Pengembangan', width: 90, align: 'right' as const },
+            { label: 'Total Tagihan', width: 90, align: 'right' as const },
+            { label: 'Terbayar', width: 88, align: 'right' as const },
+            { label: 'Tunggakan', width: 84, align: 'right' as const },
+          ];
+
+    const drawHeaderRow = (startY: number) => {
+      doc.rect(margin, startY, pageWidth, 22).fill('#0F172A');
+      let x = margin;
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#FFFFFF');
+      for (const c of cols) {
+        doc.text(c.label, x + 4, startY + 7, { width: c.width - 8, align: c.align });
+        x += c.width;
+      }
+      return startY + 22;
+    };
+
+    const drawDataRow = (values: string[], startY: number, isTotal = false, zebra = false) => {
+      const rowHeight = 20;
+      if (startY + rowHeight > doc.page.height - 130) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin });
+        startY = drawHeaderRow(36);
+      }
+      if (isTotal) doc.rect(margin, startY, pageWidth, rowHeight).fill('#E2E8F0');
+      else if (zebra) doc.rect(margin, startY, pageWidth, rowHeight).fill('#F8FAFC');
+
+      doc.moveTo(margin, startY + rowHeight).lineTo(margin + pageWidth, startY + rowHeight).lineWidth(0.5).strokeColor('#CBD5E1').stroke();
+      let x = margin;
+      doc.font(isTotal ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.5).fillColor('#0F172A');
+      cols.forEach((c, i) => {
+        doc.text(values[i] ?? '', x + 4, startY + 6, {
+          width: c.width - 8,
+          align: c.align,
+          lineBreak: false,
+          ellipsis: true,
+        });
+        x += c.width;
+      });
+      return startY + rowHeight;
+    };
+
+    y = drawHeaderRow(y);
+
+    report.classRecap.forEach((c, idx) => {
+      const row =
+        report.scope === 'ppdb'
+          ? [
+              String(idx + 1), c.className, `Kampus ${c.campus}`, String(c.studentCount),
+              formatRupiah(c.ppdbScholarshipTotal), formatRupiah(c.ppdbNetTotal),
+              formatRupiah(c.grandPaidTotal), formatRupiah(c.grandRemainingTotal),
+            ]
+          : report.scope === 'spp_1' || report.scope === 'spp_2' || report.scope === 'pengembangan'
+          ? [
+              String(idx + 1), c.className, `Kampus ${c.campus}`, String(c.studentCount),
+              formatRupiah(c.grandBillTotal), formatRupiah(c.grandPaidTotal), formatRupiah(c.grandRemainingTotal),
+            ]
+          : [
+              String(idx + 1), c.className, `Kmp ${c.campus}`, String(c.studentCount),
+              formatRupiah(c.ppdbNetTotal), formatRupiah(c.ppdbScholarshipTotal),
+              formatRupiah(c.sppTotal), formatRupiah(c.pengembanganTotal),
+              formatRupiah(c.grandBillTotal), formatRupiah(c.grandPaidTotal), formatRupiah(c.grandRemainingTotal),
+            ];
+      y = drawDataRow(row, y, false, idx % 2 === 1);
+    });
+
+    const totalRow =
+      report.scope === 'ppdb'
+        ? [
+            '', 'TOTAL KESELURUHAN', '', String(report.totals.studentCount),
+            formatRupiah(report.totals.ppdbScholarshipTotal), formatRupiah(report.totals.ppdbNetTotal),
+            formatRupiah(report.totals.grandPaidTotal), formatRupiah(report.totals.grandRemainingTotal),
+          ]
+        : report.scope === 'spp_1' || report.scope === 'spp_2' || report.scope === 'pengembangan'
+        ? [
+            '', 'TOTAL KESELURUHAN', '', String(report.totals.studentCount),
+            formatRupiah(report.totals.grandBillTotal), formatRupiah(report.totals.grandPaidTotal), formatRupiah(report.totals.grandRemainingTotal),
+          ]
+        : [
+            '', 'TOTAL KESELURUHAN', '', String(report.totals.studentCount),
+            formatRupiah(report.totals.ppdbNetTotal), formatRupiah(report.totals.ppdbScholarshipTotal),
+            formatRupiah(report.totals.sppTotal), formatRupiah(report.totals.pengembanganTotal),
+            formatRupiah(report.totals.grandBillTotal), formatRupiah(report.totals.grandPaidTotal), formatRupiah(report.totals.grandRemainingTotal),
+          ];
+    y = drawDataRow(totalRow, y, true, false);
+
+    if (y + 115 > doc.page.height - 30) {
+      doc.addPage({ size: 'A4', layout: 'landscape', margin });
+      y = 48;
+    } else {
+      y += 20;
+    }
+    drawPdfSignatures(doc, school, signer, meta.treasurerTitle, y, margin);
+
+    doc.end();
+  });
+}
+
+function buildDocxKopTable(school: SchoolProfile, logoBuf: Buffer | null): Table {
+  const kopCells: TableCell[] = [];
+  if (logoBuf) {
+    kopCells.push(
+      new TableCell({
+        width: { size: 15, type: WidthType.PERCENTAGE },
+        borders: {
+          top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+          left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+          right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+          bottom: { style: BorderStyle.DOUBLE, size: 12, color: '0F172A' },
+        },
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [
+              new ImageRun({
+                data: logoBuf,
+                transformation: { width: 54, height: 54 },
+                type: 'jpg',
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+  }
+
+  kopCells.push(
+    new TableCell({
+      width: { size: logoBuf ? 85 : 100, type: WidthType.PERCENTAGE },
+      borders: {
+        top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+        left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+        right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+        bottom: { style: BorderStyle.DOUBLE, size: 12, color: '0F172A' },
+      },
+      children: [
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: school.foundationName.toUpperCase(), bold: true, size: 18, color: '334155' })],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: school.schoolName.toUpperCase(), bold: true, size: 26, color: '0F172A' })],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: `${school.address} | NPSN: ${school.npsn} | Telp: ${school.phone}`, size: 15, color: '475569' })],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 100 },
+          children: [new TextRun({ text: `${school.email} | ${school.website}`, size: 15, color: '475569' })],
+        }),
+      ],
+    })
+  );
+
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [new TableRow({ children: kopCells })],
+  });
+}
+
+function buildDocxSignatureTable(
+  school: SchoolProfile,
+  signer: AuthenticatedUser,
+  treasurerTitle: string,
+  hmSigBuf: Buffer | null,
+  trSigBuf: Buffer | null
+): Table {
+  const treasurerDisplayName =
+    signer.role === 'super_admin' ? school.mainTreasurerName : signer.name;
+  const treasurerDisplayNip =
+    signer.role === 'super_admin' ? school.mainTreasurerNip : signer.nipNiy;
+
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+  };
+
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            width: { size: 50, type: WidthType.PERCENTAGE },
+            borders: noBorder,
+            children: [
+              new Paragraph({ children: [new TextRun({ text: 'Mengetahui,', size: 18 })] }),
+              new Paragraph({ children: [new TextRun({ text: 'Kepala Sekolah', size: 18 })] }),
+              new Paragraph({
+                spacing: { before: 120, after: 120 },
+                children: hmSigBuf
+                  ? [new ImageRun({ data: hmSigBuf, transformation: { width: 100, height: 40 }, type: 'png' })]
+                  : [new TextRun({ text: ' ', size: 24 })],
+              }),
+              new Paragraph({ children: [new TextRun({ text: school.headmasterName, bold: true, size: 18 })] }),
+              new Paragraph({ children: [new TextRun({ text: school.headmasterNip, size: 16 })] }),
+            ],
+          }),
+          new TableCell({
+            width: { size: 50, type: WidthType.PERCENTAGE },
+            borders: noBorder,
+            children: [
+              new Paragraph({ children: [new TextRun({ text: `${school.city}, ${formatDateIndonesian()}`, size: 18 })] }),
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: signer.role === 'super_admin' ? treasurerTitle : `${treasurerTitle} (${signer.name})`,
+                    size: 18,
+                  }),
+                ],
+              }),
+              new Paragraph({
+                spacing: { before: 120, after: 120 },
+                children: trSigBuf
+                  ? [new ImageRun({ data: trSigBuf, transformation: { width: 100, height: 40 }, type: 'png' })]
+                  : [new TextRun({ text: ' ', size: 24 })],
+              }),
+              new Paragraph({ children: [new TextRun({ text: treasurerDisplayName, bold: true, size: 18 })] }),
+              new Paragraph({ children: [new TextRun({ text: treasurerDisplayNip, size: 16 })] }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+}
+
+export async function generateReportDocxBuffer(
+  report: IntegratedReportResult,
+  mode: 'class' | 'student',
+  school: SchoolProfile,
+  signer: AuthenticatedUser
+): Promise<Buffer> {
+  const logoBuf = decodeDataUriBuffer(school.logoData);
+  const hmSigBuf = decodeDataUriBuffer(school.headmasterSignatureData);
+  const trSigBuf = decodeDataUriBuffer(school.treasurerSignatureData);
+  const meta = getScopeMeta(report.scope);
+
+  const makeHeaderCell = (text: string, align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT) =>
+    new TableCell({
+      shading: { fill: '0F172A' },
+      children: [new Paragraph({ alignment: align, children: [new TextRun({ text, bold: true, size: 16, color: 'FFFFFF' })] })],
+    });
+
+  const makeCell = (
+    text: string,
+    align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT,
+    bold = false,
+    fill?: string
+  ) =>
+    new TableCell({
+      shading: fill ? { fill } : undefined,
+      children: [new Paragraph({ alignment: align, children: [new TextRun({ text, bold, size: 16, color: '0F172A' })] })],
+    });
+
+  if (mode === 'student') {
+    const sections = (report.students.length > 0 ? report.students : []).map((st) => {
+      const items = st.lineItems || [];
+      const itemTable = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            children: [
+              makeHeaderCell('No', AlignmentType.CENTER),
+              makeHeaderCell('Uraian Tagihan / Item'),
+              makeHeaderCell('Nominal', AlignmentType.RIGHT),
+              makeHeaderCell('Terbayar', AlignmentType.RIGHT),
+              makeHeaderCell('Sisa', AlignmentType.RIGHT),
+            ],
+          }),
+          ...items.map((it, idx) =>
+            new TableRow({
+              children: [
+                makeCell(String(idx + 1), AlignmentType.CENTER),
+                makeCell(it.sublabel ? `${it.label} (${it.sublabel})` : it.label),
+                makeCell(
+                  it.discount && it.discount > 0 && it.netAmount < 0
+                    ? `-${formatRupiah(it.discount)}`
+                    : formatRupiah(it.netAmount),
+                  AlignmentType.RIGHT
+                ),
+                makeCell(report.scope === 'ppdb' ? '-' : formatRupiah(it.paidAmount), AlignmentType.RIGHT),
+                makeCell(report.scope === 'ppdb' ? '-' : formatRupiah(it.remainingAmount), AlignmentType.RIGHT),
+              ],
+            })
+          ),
+          new TableRow({
+            children: [
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(`TOTAL TAGIHAN (${statusLabel(st.overallStatus).toUpperCase()})`, AlignmentType.LEFT, true, 'E2E8F0'),
+              makeCell(formatRupiah(st.grandBillTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(st.grandPaidTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(st.grandRemainingTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+            ],
+          }),
+        ],
+      });
+
+      return {
+        properties: {
+          page: {
+            size: { orientation: 'portrait' as const },
+            margin: { top: 600, bottom: 600, left: 700, right: 700 },
+          },
+        },
+        children: [
+          buildDocxKopTable(school, logoBuf),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 220, after: 140 },
+            children: [new TextRun({ text: meta.studentTitle, bold: true, size: 22, color: '0F172A' })],
+          }),
+          new Paragraph({
+            spacing: { after: 60 },
+            children: [
+              new TextRun({ text: `Nama Siswa: `, bold: true, size: 18 }),
+              new TextRun({ text: `${st.fullName}   |   NISN: ${st.nisn} / NIS: ${st.nis}`, size: 18 }),
+            ],
+          }),
+          new Paragraph({
+            spacing: { after: 160 },
+            children: [
+              new TextRun({ text: `Kelas / Kampus: `, bold: true, size: 18 }),
+              new TextRun({ text: `${st.className} (${st.majorName})   |   Kampus ${st.campus}`, size: 18 }),
+            ],
+          }),
+          itemTable,
+          new Paragraph({ spacing: { before: 320 }, children: [] }),
+          buildDocxSignatureTable(school, signer, meta.treasurerTitle, hmSigBuf, trSigBuf),
+        ],
+      };
+    });
+
+    const doc = new Document({
+      sections:
+        sections.length > 0
+          ? sections
+          : [
+              {
+                children: [
+                  buildDocxKopTable(school, logoBuf),
+                  new Paragraph({ text: 'Tidak ada data siswa yang sesuai filter.' }),
+                ],
+              },
+            ],
+    });
+    return Buffer.from(await Packer.toBuffer(doc));
+  }
+
+  // Class Recap Mode
+  const classRows: TableRow[] =
+    report.scope === 'ppdb'
+      ? [
+          new TableRow({
+            children: [
+              makeHeaderCell('No', AlignmentType.CENTER),
+              makeHeaderCell('Kelas'),
+              makeHeaderCell('Kampus', AlignmentType.CENTER),
+              makeHeaderCell('Siswa', AlignmentType.CENTER),
+              makeHeaderCell('Beasiswa PPDB', AlignmentType.RIGHT),
+              makeHeaderCell('Tagihan Netto', AlignmentType.RIGHT),
+              makeHeaderCell('Terbayar', AlignmentType.RIGHT),
+              makeHeaderCell('Sisa Tunggakan', AlignmentType.RIGHT),
+            ],
+          }),
+          ...report.classRecap.map((c, idx) =>
+            new TableRow({
+              children: [
+                makeCell(String(idx + 1), AlignmentType.CENTER),
+                makeCell(c.className),
+                makeCell(`Kampus ${c.campus}`, AlignmentType.CENTER),
+                makeCell(String(c.studentCount), AlignmentType.CENTER),
+                makeCell(formatRupiah(c.ppdbScholarshipTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.ppdbNetTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandPaidTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandRemainingTotal), AlignmentType.RIGHT),
+              ],
+            })
+          ),
+          new TableRow({
+            children: [
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell('TOTAL KESELURUHAN', AlignmentType.LEFT, true, 'E2E8F0'),
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(String(report.totals.studentCount), AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.ppdbScholarshipTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.ppdbNetTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandPaidTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandRemainingTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+            ],
+          }),
+        ]
+      : report.scope === 'spp_1' || report.scope === 'spp_2' || report.scope === 'pengembangan'
+      ? [
+          new TableRow({
+            children: [
+              makeHeaderCell('No', AlignmentType.CENTER),
+              makeHeaderCell('Kelas'),
+              makeHeaderCell('Kampus', AlignmentType.CENTER),
+              makeHeaderCell('Siswa', AlignmentType.CENTER),
+              makeHeaderCell(report.scope === 'pengembangan' ? 'Tagihan Pengembangan' : 'Tagihan SPP', AlignmentType.RIGHT),
+              makeHeaderCell('Terbayar', AlignmentType.RIGHT),
+              makeHeaderCell('Sisa Tunggakan', AlignmentType.RIGHT),
+            ],
+          }),
+          ...report.classRecap.map((c, idx) =>
+            new TableRow({
+              children: [
+                makeCell(String(idx + 1), AlignmentType.CENTER),
+                makeCell(c.className),
+                makeCell(`Kampus ${c.campus}`, AlignmentType.CENTER),
+                makeCell(String(c.studentCount), AlignmentType.CENTER),
+                makeCell(formatRupiah(c.grandBillTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandPaidTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandRemainingTotal), AlignmentType.RIGHT),
+              ],
+            })
+          ),
+          new TableRow({
+            children: [
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell('TOTAL KESELURUHAN', AlignmentType.LEFT, true, 'E2E8F0'),
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(String(report.totals.studentCount), AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandBillTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandPaidTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandRemainingTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+            ],
+          }),
+        ]
+      : [
+          new TableRow({
+            children: [
+              makeHeaderCell('No', AlignmentType.CENTER),
+              makeHeaderCell('Kelas'),
+              makeHeaderCell('Kampus', AlignmentType.CENTER),
+              makeHeaderCell('Siswa', AlignmentType.CENTER),
+              makeHeaderCell('PPDB Net', AlignmentType.RIGHT),
+              makeHeaderCell('Beasiswa', AlignmentType.RIGHT),
+              makeHeaderCell('Total SPP', AlignmentType.RIGHT),
+              makeHeaderCell('Pengembangan', AlignmentType.RIGHT),
+              makeHeaderCell('Total Tagihan', AlignmentType.RIGHT),
+              makeHeaderCell('Terbayar', AlignmentType.RIGHT),
+              makeHeaderCell('Tunggakan', AlignmentType.RIGHT),
+            ],
+          }),
+          ...report.classRecap.map((c, idx) =>
+            new TableRow({
+              children: [
+                makeCell(String(idx + 1), AlignmentType.CENTER),
+                makeCell(c.className),
+                makeCell(`Kmp ${c.campus}`, AlignmentType.CENTER),
+                makeCell(String(c.studentCount), AlignmentType.CENTER),
+                makeCell(formatRupiah(c.ppdbNetTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.ppdbScholarshipTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.sppTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.pengembanganTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandBillTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandPaidTotal), AlignmentType.RIGHT),
+                makeCell(formatRupiah(c.grandRemainingTotal), AlignmentType.RIGHT),
+              ],
+            })
+          ),
+          new TableRow({
+            children: [
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell('TOTAL KESELURUHAN', AlignmentType.LEFT, true, 'E2E8F0'),
+              makeCell('', AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(String(report.totals.studentCount), AlignmentType.CENTER, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.ppdbNetTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.ppdbScholarshipTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.sppTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.pengembanganTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandBillTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandPaidTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+              makeCell(formatRupiah(report.totals.grandRemainingTotal), AlignmentType.RIGHT, true, 'E2E8F0'),
+            ],
+          }),
+        ];
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            size: { orientation: 'landscape' },
+            margin: { top: 600, bottom: 600, left: 600, right: 600 },
+          },
+        },
+        children: [
+          buildDocxKopTable(school, logoBuf),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 240, after: 180 },
+            children: [new TextRun({ text: meta.classTitle, bold: true, size: 22, color: '0F172A' })],
+          }),
+          new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: classRows }),
+          new Paragraph({ spacing: { before: 300 }, children: [] }),
+          buildDocxSignatureTable(school, signer, meta.treasurerTitle, hmSigBuf, trSigBuf),
+        ],
+      },
+    ],
+  });
+
+  return Buffer.from(await Packer.toBuffer(doc));
+}
