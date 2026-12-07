@@ -62,10 +62,10 @@ export interface IntegratedReportResult {
   };
 }
 
-export function getSchoolProfile(): SchoolProfile {
-  const row = db.prepare('SELECT * FROM school_profile WHERE id = 1').get() as Record<string, unknown>;
+export async function getSchoolProfile(): Promise<SchoolProfile> {
+  const row = (await db.get<Record<string, unknown>>('SELECT * FROM school_profile WHERE id = 1')) || {};
   return {
-    id: Number(row.id),
+    id: Number(row.id || 1),
     schoolName: String(row.school_name || ''),
     foundationName: String(row.foundation_name || ''),
     npsn: String(row.npsn || ''),
@@ -131,10 +131,10 @@ export function getScopeMeta(scope: ReportScope): {
   }
 }
 
-export function queryIntegratedReport(
+export async function queryIntegratedReport(
   filters: ReportFilterParams,
   requestingUser: AuthenticatedUser
-): IntegratedReportResult {
+): Promise<IntegratedReportResult> {
   const scope: ReportScope = filters.scope || 'terpadu';
   const effectiveFilters: ReportFilterParams = { ...filters, scope };
 
@@ -168,29 +168,6 @@ export function queryIntegratedReport(
     conditions.push('(s.is_ppdb_new = 1 OR EXISTS (SELECT 1 FROM ppdb_orders po WHERE po.student_id = s.id))');
   }
 
-  const studentRows = db
-    .prepare(
-      `SELECT s.id, s.nisn, s.nis, s.full_name, s.campus, s.class_id, c.name as class_name,
-              s.major_id, m.code as major_code, m.name as major_name
-       FROM students s
-       JOIN classes c ON c.id = s.class_id
-       JOIN majors m ON m.id = s.major_id
-       WHERE ${conditions.join(' AND ')}
-       ORDER BY s.campus ASC, c.name ASC, s.full_name ASC`
-    )
-    .all(...params) as {
-    id: number;
-    nisn: string;
-    nis: string;
-    full_name: string;
-    campus: CampusNumber;
-    class_id: number;
-    class_name: string;
-    major_id: number;
-    major_code: string;
-    major_name: string;
-  }[];
-
   const billWhere: string[] = [];
   const billParams: unknown[] = [];
   if (effectiveFilters.month) {
@@ -203,57 +180,73 @@ export function queryIntegratedReport(
   }
   const billWhereSql = billWhere.length > 0 ? `WHERE ${billWhere.join(' AND ')}` : '';
 
-  const allBills = db
-    .prepare(
+  const [studentRows, allBills, ppdbOrders, ppdbOrderItems] = await Promise.all([
+    db.all<{
+      id: number;
+      nisn: string;
+      nis: string;
+      full_name: string;
+      campus: CampusNumber;
+      class_id: number;
+      class_name: string;
+      major_id: number;
+      major_code: string;
+      major_name: string;
+    }>(
+      `SELECT s.id, s.nisn, s.nis, s.full_name, s.campus, s.class_id, c.name as class_name,
+              s.major_id, m.code as major_code, m.name as major_name
+       FROM students s
+       JOIN classes c ON c.id = s.class_id
+       JOIN majors m ON m.id = s.major_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY s.campus ASC, c.name ASC, s.full_name ASC`,
+      ...params
+    ),
+    db.all<{
+      student_id: number;
+      bill_type: 'spp' | 'pengembangan';
+      title: string;
+      billing_month: number | null;
+      billing_year: number;
+      amount: number;
+      paid_amount: number;
+      status: PaymentStatus;
+      due_date: string;
+    }>(
       `SELECT b.student_id, b.bill_type, b.title, b.billing_month, b.billing_year,
               b.amount, b.paid_amount, b.status, b.due_date
        FROM bills b
        ${billWhereSql}
-       ORDER BY b.billing_year ASC, b.billing_month ASC, b.id ASC`
-    )
-    .all(...billParams) as {
-    student_id: number;
-    bill_type: 'spp' | 'pengembangan';
-    title: string;
-    billing_month: number | null;
-    billing_year: number;
-    amount: number;
-    paid_amount: number;
-    status: PaymentStatus;
-    due_date: string;
-  }[];
-
-  const ppdbOrders = db
-    .prepare(
+       ORDER BY b.billing_year ASC, b.billing_month ASC, b.id ASC`,
+      ...billParams
+    ),
+    db.all<{
+      id: number;
+      student_id: number;
+      total_uniform_amount: number;
+      scholarship_name: string;
+      scholarship_amount: number;
+      net_bill_amount: number;
+      paid_amount: number;
+      status: PaymentStatus;
+    }>(
       `SELECT id, student_id, total_uniform_amount, scholarship_name,
               scholarship_amount, net_bill_amount, paid_amount, status
        FROM ppdb_orders`
-    )
-    .all() as {
-    id: number;
-    student_id: number;
-    total_uniform_amount: number;
-    scholarship_name: string;
-    scholarship_amount: number;
-    net_bill_amount: number;
-    paid_amount: number;
-    status: PaymentStatus;
-  }[];
-
-  const ppdbOrderItems = db
-    .prepare(
+    ),
+    db.all<{
+      order_id: number;
+      uniform_name: string;
+      size: string;
+      quantity: number;
+      unit_price: number;
+      subtotal: number;
+    }>(
       `SELECT i.order_id, u.name as uniform_name, i.size, i.quantity, i.unit_price, i.subtotal
        FROM ppdb_order_items i
        JOIN uniform_items u ON u.id = i.uniform_item_id`
-    )
-    .all() as {
-    order_id: number;
-    uniform_name: string;
-    size: string;
-    quantity: number;
-    unit_price: number;
-    subtotal: number;
-  }[];
+    ),
+  ]);
 
   const ppdbOrderByStudent = new Map(ppdbOrders.map((r) => [r.student_id, r]));
   const itemsByOrder = new Map<number, typeof ppdbOrderItems>();

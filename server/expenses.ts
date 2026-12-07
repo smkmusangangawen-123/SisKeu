@@ -93,29 +93,32 @@ function mapExpenseRow(r: Record<string, unknown>): ExpenseRecord {
   };
 }
 
-export function getExpenseById(id: number): ExpenseRecord | null {
-  const row = db
-    .prepare(
-      `SELECT e.*, u.signature_data AS recorded_by_signature_data
-       FROM expenses e
-       LEFT JOIN users u ON u.id = e.recorded_by
-       WHERE e.id = ?`
-    )
-    .get(id) as Record<string, unknown> | undefined;
+export async function getExpenseById(id: number): Promise<ExpenseRecord | null> {
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT e.*, u.signature_data AS recorded_by_signature_data
+     FROM expenses e
+     LEFT JOIN users u ON u.id = e.recorded_by
+     WHERE e.id = ?`,
+    id
+  );
 
   return row ? mapExpenseRow(row) : null;
 }
 
-export function generateNextVoucherNo(scope: ExpenseScope, expenseDate: string): string {
+export async function generateNextVoucherNo(
+  scope: ExpenseScope,
+  expenseDate: string
+): Promise<string> {
   const code = SCOPE_VOUCHER_CODE[scope] || 'UMUM';
   const yyyymm = /^\d{4}-\d{2}/.test(expenseDate)
     ? expenseDate.slice(0, 7).replace('-', '')
     : new Date().toISOString().slice(0, 7).replace('-', '');
   const prefix = `BKK-${code}-${yyyymm}-`;
 
-  const existing = db
-    .prepare('SELECT voucher_no FROM expenses WHERE voucher_no LIKE ?')
-    .all(`${prefix}%`) as { voucher_no: string }[];
+  const existing = await db.all<{ voucher_no: string }>(
+    'SELECT voucher_no FROM expenses WHERE voucher_no LIKE ?',
+    `${prefix}%`
+  );
 
   let maxSeq = 0;
   for (const row of existing) {
@@ -128,10 +131,10 @@ export function generateNextVoucherNo(scope: ExpenseScope, expenseDate: string):
   return `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
 }
 
-export function queryExpenses(
+export async function queryExpenses(
   user: AuthenticatedUser,
   filters: ExpenseFilterParams = {}
-): {
+): Promise<{
   expenses: ExpenseRecord[];
   allowedScopes: ExpenseScope[];
   summary: {
@@ -142,7 +145,7 @@ export function queryExpenses(
   };
   categoryRecap: ExpenseCategoryRecap[];
   scopeRecap: ExpenseScopeRecap[];
-} {
+}> {
   const allowedScopes = getAllowedExpenseScopes(user.role, user.effectivePermissions) as ExpenseScope[];
   if (allowedScopes.length === 0) {
     return {
@@ -200,7 +203,7 @@ export function queryExpenses(
     ORDER BY e.expense_date DESC, e.id DESC
   `;
 
-  const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+  const rows = await db.all<Record<string, unknown>>(sql, ...params);
   const expenses = rows.map(mapExpenseRow);
 
   const currentMonthPrefix = new Date().toISOString().slice(0, 7);
@@ -665,6 +668,14 @@ export async function generateExpenseRecapPdfBuffer(
   periodLabel: string,
   scopeLabel: string
 ): Promise<Buffer> {
+  const isAdmin = signer.role === 'super_admin';
+  const signerSigRow = isAdmin
+    ? undefined
+    : await db.get<{ signature_data: string | null }>(
+        'SELECT signature_data FROM users WHERE id = ?',
+        signer.id
+      );
+
   return new Promise((resolve, reject) => {
     const margin = 36;
     const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin });
@@ -789,11 +800,6 @@ export async function generateExpenseRecapPdfBuffer(
       doc.addPage({ size: 'A4', layout: 'landscape', margin });
       y = margin + 10;
     }
-
-    const isAdmin = signer.role === 'super_admin';
-    const signerSigRow = db
-      .prepare('SELECT signature_data FROM users WHERE id = ?')
-      .get(signer.id) as { signature_data: string | null } | undefined;
 
     drawExpenseValidationSignatures(
       doc,

@@ -7,12 +7,9 @@ import type {
   UserRole,
 } from '../src/types/finance';
 import { canAccessSppCampus, resolveEffectivePermissions } from '../src/utils/financeRules';
+import { resolveSessionSecret } from './runtimeConfig';
 
-// Runtime-generated fallback secret when SESSION_SECRET env var is not configured
-const RUNTIME_SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+const RUNTIME_SESSION_SECRET = resolveSessionSecret();
 
 export interface AuthenticatedUser {
   id: number;
@@ -98,31 +95,35 @@ export function verifyAuthToken(token: string): TokenPayload | null {
   }
 }
 
-export type UserLoader = (userId: number) => AuthenticatedUser | null;
+export type UserLoader = (userId: number) => Promise<AuthenticatedUser | null>;
 
 export function createAuthMiddleware(loadUser: UserLoader) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (!token) {
-      res.status(401).json({ error: 'Sesi tidak ditemukan. Silakan login terlebih dahulu.' });
-      return;
-    }
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const header = req.headers.authorization || '';
+      const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Sesi tidak ditemukan. Silakan login terlebih dahulu.' });
+        return;
+      }
 
-    const payload = verifyAuthToken(token);
-    if (!payload) {
-      res.status(401).json({ error: 'Sesi telah kedaluwarsa atau tidak valid.' });
-      return;
-    }
+      const payload = verifyAuthToken(token);
+      if (!payload) {
+        res.status(401).json({ error: 'Sesi telah kedaluwarsa atau tidak valid.' });
+        return;
+      }
 
-    const user = loadUser(payload.uid);
-    if (!user) {
-      res.status(401).json({ error: 'Akun pengguna tidak aktif atau tidak ditemukan.' });
-      return;
-    }
+      const user = await loadUser(payload.uid);
+      if (!user) {
+        res.status(401).json({ error: 'Akun pengguna tidak aktif atau tidak ditemukan.' });
+        return;
+      }
 
-    req.user = user;
-    next();
+      req.user = user;
+      next();
+    } catch (err) {
+      next(err);
+    }
   };
 }
 
@@ -152,16 +153,19 @@ export function assertCampusAccess(user: AuthenticatedUser, campus: CampusNumber
   return canAccessSppCampus(user.role, user.effectivePermissions, campus);
 }
 
-export function buildEffectiveUser(row: {
-  id: number;
-  username: string;
-  name: string;
-  email: string;
-  role: UserRole;
-  assigned_campus: number | null;
-  nip_niy: string;
-  dashboardBackground?: DashboardBackgroundConfig | null;
-}, customPermissions: PermissionKey[]): AuthenticatedUser {
+export function buildEffectiveUser(
+  row: {
+    id: number;
+    username: string;
+    name: string;
+    email: string;
+    role: UserRole;
+    assigned_campus: number | null;
+    nip_niy: string;
+    dashboardBackground?: DashboardBackgroundConfig | null;
+  },
+  customPermissions: PermissionKey[]
+): AuthenticatedUser {
   return {
     id: row.id,
     username: row.username,

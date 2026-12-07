@@ -74,20 +74,9 @@ export function buildStudentTemplateBuffer(): Buffer {
   return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
 
-export function exportStudentsBuffer(): Buffer {
+export async function exportStudentsBuffer(): Promise<Buffer> {
   const wb = XLSX.utils.book_new();
-  const rows = db
-    .prepare(
-      `SELECT s.nisn, s.nis, s.full_name as fullName, s.gender, s.campus,
-              m.code as majorCode, c.name as className, c.grade_level as gradeLevel,
-              s.parent_name as parentName, s.parent_phone as parentPhone,
-              s.is_ppdb_new as isPpdbNew
-       FROM students s
-       JOIN classes c ON c.id = s.class_id
-       JOIN majors m ON m.id = s.major_id
-       ORDER BY s.campus ASC, c.name ASC, s.full_name ASC`
-    )
-    .all() as {
+  const rows = await db.all<{
     nisn: string;
     nis: string;
     fullName: string;
@@ -99,7 +88,16 @@ export function exportStudentsBuffer(): Buffer {
     parentName: string;
     parentPhone: string;
     isPpdbNew: number;
-  }[];
+  }>(
+    `SELECT s.nisn, s.nis, s.full_name as fullName, s.gender, s.campus,
+            m.code as majorCode, c.name as className, c.grade_level as gradeLevel,
+            s.parent_name as parentName, s.parent_phone as parentPhone,
+            s.is_ppdb_new as isPpdbNew
+     FROM students s
+     JOIN classes c ON c.id = s.class_id
+     JOIN majors m ON m.id = s.major_id
+     ORDER BY s.campus ASC, c.name ASC, s.full_name ASC`
+  );
 
   const sheetRows = rows.map((r) => ({
     nisn: r.nisn,
@@ -218,17 +216,17 @@ function extractSheetRows(buffer: Buffer): {
   }
 }
 
-export function importStudentsFromBuffer(
+export async function importStudentsFromBuffer(
   buffer: Buffer,
   user: AuthenticatedUser
-): {
+): Promise<{
   ok: boolean;
   importedCount: number;
   updatedCount: number;
   deletedCount?: number;
   errors: RowValidationError[];
   message: string;
-} {
+}> {
   const parsed = extractSheetRows(buffer);
   if (parsed.error) {
     return { ok: false, importedCount: 0, updatedCount: 0, errors: [], message: parsed.error };
@@ -283,9 +281,9 @@ export function importStudentsFromBuffer(
     };
   }
 
-  const activeYear = db
-    .prepare('SELECT id FROM academic_years WHERE is_active = 1 LIMIT 1')
-    .get() as { id: number } | undefined;
+  const activeYear = await db.get<{ id: number }>(
+    'SELECT id FROM academic_years WHERE is_active = 1 LIMIT 1'
+  );
   if (!activeYear) {
     return {
       ok: false,
@@ -299,45 +297,53 @@ export function importStudentsFromBuffer(
   let importedCount = 0;
   let deletedCount = 0;
 
-  const tx = db.transaction(() => {
-    const delRes = db.prepare('DELETE FROM students').run();
+  await db.transaction(async (tx) => {
+    const delRes = await tx.run('DELETE FROM students');
     deletedCount = delRes.changes;
 
     for (const row of valid) {
       // Find or create major
       const majorKey = row.majorCodeOrName.toUpperCase();
-      let major = db
-        .prepare('SELECT id FROM majors WHERE UPPER(code) = ? OR UPPER(name) = ? LIMIT 1')
-        .get(majorKey, majorKey) as { id: number } | undefined;
+      let major = await tx.get<{ id: number }>(
+        'SELECT id FROM majors WHERE UPPER(code) = ? OR UPPER(name) = ? LIMIT 1',
+        majorKey,
+        majorKey
+      );
 
       if (!major) {
         const code = majorKey.replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'JUR';
-        const insM = db
-          .prepare('INSERT INTO majors (code, name) VALUES (?, ?)')
-          .run(code, row.majorCodeOrName);
-        major = { id: insM.lastInsertRowid as number };
+        const insM = await tx.run(
+          'INSERT INTO majors (code, name) VALUES (?, ?)',
+          code,
+          row.majorCodeOrName
+        );
+        major = { id: insM.lastInsertRowid };
       }
 
       // Find or create class for this campus & active year
-      let cls = db
-        .prepare('SELECT id, campus FROM classes WHERE UPPER(name) = UPPER(?) AND academic_year_id = ? LIMIT 1')
-        .get(row.className, activeYear.id) as { id: number; campus: number } | undefined;
+      let cls = await tx.get<{ id: number; campus: number }>(
+        'SELECT id, campus FROM classes WHERE UPPER(name) = UPPER(?) AND academic_year_id = ? LIMIT 1',
+        row.className,
+        activeYear.id
+      );
 
       if (!cls) {
-        const insC = db
-          .prepare(
-            'INSERT INTO classes (name, grade_level, major_id, campus, academic_year_id) VALUES (?, ?, ?, ?, ?)'
-          )
-          .run(row.className, row.gradeLevel, major.id, row.campus, activeYear.id);
-        cls = { id: insC.lastInsertRowid as number, campus: row.campus };
+        const insC = await tx.run(
+          'INSERT INTO classes (name, grade_level, major_id, campus, academic_year_id) VALUES (?, ?, ?, ?, ?)',
+          row.className,
+          row.gradeLevel,
+          major.id,
+          row.campus,
+          activeYear.id
+        );
+        cls = { id: insC.lastInsertRowid, campus: row.campus };
       }
 
-      db.prepare(`
-        INSERT INTO students (
-          nisn, nis, full_name, gender, campus, class_id, major_id,
-          academic_year_id, parent_name, parent_phone, is_ppdb_new, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'aktif')
-      `).run(
+      await tx.run(
+        `INSERT INTO students (
+           nisn, nis, full_name, gender, campus, class_id, major_id,
+           academic_year_id, parent_name, parent_phone, is_ppdb_new, status
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'aktif')`,
         row.nisn,
         row.nis,
         row.fullName,
@@ -354,8 +360,7 @@ export function importStudentsFromBuffer(
     }
   });
 
-  tx();
-  logActivity(
+  await logActivity(
     user,
     'IMPORT_STUDENTS_OVERWRITE',
     'Import Excel',
@@ -372,16 +377,16 @@ export function importStudentsFromBuffer(
   };
 }
 
-export function importBillsFromBuffer(
+export async function importBillsFromBuffer(
   buffer: Buffer,
   user: AuthenticatedUser
-): {
+): Promise<{
   ok: boolean;
   importedCount: number;
   deletedCount?: number;
   errors: RowValidationError[];
   message: string;
-} {
+}> {
   const parsed = extractSheetRows(buffer);
   if (parsed.error) {
     return { ok: false, importedCount: 0, errors: [], message: parsed.error };
@@ -413,6 +418,14 @@ export function importBillsFromBuffer(
     };
   }
 
+  const allStudents = await db.all<{
+    id: number;
+    nisn: string;
+    campus: 1 | 2;
+    full_name: string;
+  }>('SELECT id, nisn, campus, full_name FROM students');
+  const studentByNisn = new Map(allStudents.map((s) => [s.nisn, s]));
+
   const resolvedRows: {
     studentId: number;
     campus: 1 | 2;
@@ -428,9 +441,7 @@ export function importBillsFromBuffer(
 
   valid.forEach((row, idx) => {
     const rowNumber = idx + 2;
-    const student = db
-      .prepare('SELECT id, campus, full_name FROM students WHERE nisn = ?')
-      .get(row.nisn) as { id: number; campus: 1 | 2; full_name: string } | undefined;
+    const student = studentByNisn.get(row.nisn);
 
     if (!student) {
       dbErrors.push({
@@ -496,32 +507,37 @@ export function importBillsFromBuffer(
   const overwritePolicy = resolveBillOverwriteScopes(user.role, user.effectivePermissions);
   let deletedCount = 0;
 
-  const insertStmt = db.prepare(`
+  const insertBillSql = `
     INSERT INTO bills (
       student_id, bill_type, campus, title, billing_month, billing_year,
       amount, paid_amount, status, due_date, created_by
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'belum_lunas', ?, ?)
-  `);
+  `;
 
-  const tx = db.transaction(() => {
+  await db.transaction(async (tx) => {
     if (overwritePolicy.deleteAll) {
-      deletedCount = db.prepare('DELETE FROM bills').run().changes;
+      deletedCount = (await tx.run('DELETE FROM bills')).changes;
     } else {
       for (const scope of overwritePolicy.scopes) {
         if (scope.campus) {
-          deletedCount += db
-            .prepare('DELETE FROM bills WHERE bill_type = ? AND campus = ?')
-            .run(scope.billType, scope.campus).changes;
+          deletedCount += (
+            await tx.run(
+              'DELETE FROM bills WHERE bill_type = ? AND campus = ?',
+              scope.billType,
+              scope.campus
+            )
+          ).changes;
         } else {
-          deletedCount += db
-            .prepare('DELETE FROM bills WHERE bill_type = ?')
-            .run(scope.billType).changes;
+          deletedCount += (
+            await tx.run('DELETE FROM bills WHERE bill_type = ?', scope.billType)
+          ).changes;
         }
       }
     }
 
     for (const r of resolvedRows) {
-      insertStmt.run(
+      await tx.run(
+        insertBillSql,
         r.studentId,
         r.billType,
         r.campus,
@@ -534,9 +550,8 @@ export function importBillsFromBuffer(
       );
     }
   });
-  tx();
 
-  logActivity(
+  await logActivity(
     user,
     'IMPORT_BILLS_OVERWRITE',
     'Import Excel',
@@ -585,11 +600,15 @@ export function buildUniformCatalogTemplateBuffer(): Buffer {
   return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
 
-export function exportUniformCatalogBuffer(): Buffer {
+export async function exportUniformCatalogBuffer(): Promise<Buffer> {
   const wb = XLSX.utils.book_new();
-  const rows = db
-    .prepare('SELECT id, name, unit_price, available_sizes, is_active FROM uniform_items ORDER BY id ASC')
-    .all() as { id: number; name: string; unit_price: number; available_sizes: string; is_active: number }[];
+  const rows = await db.all<{
+    id: number;
+    name: string;
+    unit_price: number;
+    available_sizes: string;
+    is_active: number;
+  }>('SELECT id, name, unit_price, available_sizes, is_active FROM uniform_items ORDER BY id ASC');
 
   const sheetRows = rows.map((r) => {
     let sizes: string[] = [];
@@ -617,16 +636,16 @@ export function exportUniformCatalogBuffer(): Buffer {
   return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
 
-export function importUniformCatalogFromBuffer(
+export async function importUniformCatalogFromBuffer(
   buffer: Buffer,
   user: AuthenticatedUser
-): {
+): Promise<{
   ok: boolean;
   importedCount: number;
   updatedCount: number;
   errors: RowValidationError[];
   message: string;
-} {
+}> {
   const parsed = extractSheetRows(buffer);
   if (parsed.error) {
     return { ok: false, importedCount: 0, updatedCount: 0, errors: [], message: parsed.error };
@@ -663,28 +682,37 @@ export function importUniformCatalogFromBuffer(
   let importedCount = 0;
   let updatedCount = 0;
 
-  const tx = db.transaction(() => {
+  await db.transaction(async (tx) => {
     for (const row of valid) {
-      const existing = db
-        .prepare('SELECT id FROM uniform_items WHERE LOWER(name) = LOWER(?) LIMIT 1')
-        .get(row.name) as { id: number } | undefined;
+      const existing = await tx.get<{ id: number }>(
+        'SELECT id FROM uniform_items WHERE LOWER(name) = LOWER(?) LIMIT 1',
+        row.name
+      );
 
       if (existing) {
-        db.prepare(
-          'UPDATE uniform_items SET name = ?, unit_price = ?, available_sizes = ?, is_active = ? WHERE id = ?'
-        ).run(row.name, row.unitPrice, JSON.stringify(row.availableSizes), row.isActive ? 1 : 0, existing.id);
+        await tx.run(
+          'UPDATE uniform_items SET name = ?, unit_price = ?, available_sizes = ?, is_active = ? WHERE id = ?',
+          row.name,
+          row.unitPrice,
+          JSON.stringify(row.availableSizes),
+          row.isActive ? 1 : 0,
+          existing.id
+        );
         updatedCount += 1;
       } else {
-        db.prepare(
-          'INSERT INTO uniform_items (name, unit_price, available_sizes, is_active) VALUES (?, ?, ?, ?)'
-        ).run(row.name, row.unitPrice, JSON.stringify(row.availableSizes), row.isActive ? 1 : 0);
+        await tx.run(
+          'INSERT INTO uniform_items (name, unit_price, available_sizes, is_active) VALUES (?, ?, ?, ?)',
+          row.name,
+          row.unitPrice,
+          JSON.stringify(row.availableSizes),
+          row.isActive ? 1 : 0
+        );
         importedCount += 1;
       }
     }
   });
 
-  tx();
-  logActivity(
+  await logActivity(
     user,
     'IMPORT_UNIFORM_CATALOG_EXCEL',
     'PPDB',
@@ -700,14 +728,19 @@ export function importUniformCatalogFromBuffer(
   };
 }
 
-export function buildPpdbOrderTemplateBuffer(): Buffer {
+export async function buildPpdbOrderTemplateBuffer(): Promise<Buffer> {
   const wb = XLSX.utils.book_new();
-  const sampleStudent = db
-    .prepare("SELECT nisn, full_name FROM students WHERE status = 'aktif' ORDER BY id ASC LIMIT 1")
-    .get() as { nisn: string; full_name: string } | undefined;
-  const catalogItems = db
-    .prepare('SELECT name, available_sizes FROM uniform_items WHERE is_active = 1 ORDER BY id ASC LIMIT 2')
-    .all() as { name: string; available_sizes: string }[];
+  const [sampleStudent, catalogItems, allUniforms] = await Promise.all([
+    db.get<{ nisn: string; full_name: string }>(
+      "SELECT nisn, full_name FROM students WHERE status = 'aktif' ORDER BY id ASC LIMIT 1"
+    ),
+    db.all<{ name: string; available_sizes: string }>(
+      'SELECT name, available_sizes FROM uniform_items WHERE is_active = 1 ORDER BY id ASC LIMIT 2'
+    ),
+    db.all<{ name: string; unit_price: number; available_sizes: string }>(
+      'SELECT name, unit_price, available_sizes FROM uniform_items ORDER BY id ASC'
+    ),
+  ]);
 
   const nisnSample = sampleStudent?.nisn || '0091001001';
   const item1 = catalogItems[0]?.name || 'Seragam Olahraga';
@@ -740,10 +773,6 @@ export function buildPpdbOrderTemplateBuffer(): Buffer {
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Template_Pesanan_Seragam');
 
-  const allUniforms = db
-    .prepare('SELECT name, unit_price, available_sizes FROM uniform_items ORDER BY id ASC')
-    .all() as { name: string; unit_price: number; available_sizes: string }[];
-
   const guide = [
     { Kolom: 'nisn', Keterangan: 'Wajib. NISN siswa aktif di Master Data. Beberapa baris dengan NISN sama akan digabung dalam 1 pesanan.' },
     { Kolom: 'nama_seragam', Keterangan: 'Wajib. Harus sama dengan nama item di Katalog Seragam (lihat sheet Daftar_Katalog).' },
@@ -770,10 +799,23 @@ export function buildPpdbOrderTemplateBuffer(): Buffer {
   return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
 
-export function exportPpdbOrdersBuffer(): Buffer {
+export async function exportPpdbOrdersBuffer(): Promise<Buffer> {
   const wb = XLSX.utils.book_new();
-  const orders = db
-    .prepare(
+  const [orders, allOrderItems] = await Promise.all([
+    db.all<{
+      id: number;
+      nisn: string;
+      full_name: string;
+      campus: number;
+      class_name: string;
+      total_uniform_amount: number;
+      scholarship_name: string;
+      scholarship_amount: number;
+      net_bill_amount: number;
+      paid_amount: number;
+      status: string;
+      notes: string;
+    }>(
       `SELECT o.id, s.nisn, s.full_name, s.campus, c.name as class_name,
               o.total_uniform_amount, o.scholarship_name, o.scholarship_amount,
               o.net_bill_amount, o.paid_amount, o.status, o.notes
@@ -781,41 +823,34 @@ export function exportPpdbOrdersBuffer(): Buffer {
        JOIN students s ON s.id = o.student_id
        JOIN classes c ON c.id = s.class_id
        ORDER BY o.id DESC`
-    )
-    .all() as {
-    id: number;
-    nisn: string;
-    full_name: string;
-    campus: number;
-    class_name: string;
-    total_uniform_amount: number;
-    scholarship_name: string;
-    scholarship_amount: number;
-    net_bill_amount: number;
-    paid_amount: number;
-    status: string;
-    notes: string;
-  }[];
-
-  const getItemsStmt = db.prepare(
-    `SELECT u.name as uniform_name, i.size, i.quantity, i.unit_price, i.subtotal
-     FROM ppdb_order_items i
-     JOIN uniform_items u ON u.id = i.uniform_item_id
-     WHERE i.order_id = ?
-     ORDER BY i.id ASC`
-  );
-
-  const detailRows: Record<string, unknown>[] = [];
-  const recapRows: Record<string, unknown>[] = [];
-
-  for (const o of orders) {
-    const items = getItemsStmt.all(o.id) as {
+    ),
+    db.all<{
+      order_id: number;
       uniform_name: string;
       size: string;
       quantity: number;
       unit_price: number;
       subtotal: number;
-    }[];
+    }>(
+      `SELECT i.order_id, u.name as uniform_name, i.size, i.quantity, i.unit_price, i.subtotal
+       FROM ppdb_order_items i
+       JOIN uniform_items u ON u.id = i.uniform_item_id
+       ORDER BY i.id ASC`
+    ),
+  ]);
+
+  const itemsByOrder = new Map<number, typeof allOrderItems>();
+  for (const item of allOrderItems) {
+    const arr = itemsByOrder.get(item.order_id) || [];
+    arr.push(item);
+    itemsByOrder.set(item.order_id, arr);
+  }
+
+  const detailRows: Record<string, unknown>[] = [];
+  const recapRows: Record<string, unknown>[] = [];
+
+  for (const o of orders) {
+    const items = itemsByOrder.get(o.id) || [];
 
     for (const it of items) {
       detailRows.push({
@@ -877,16 +912,16 @@ export function exportPpdbOrdersBuffer(): Buffer {
   return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
 
-export function importPpdbOrdersFromBuffer(
+export async function importPpdbOrdersFromBuffer(
   buffer: Buffer,
   user: AuthenticatedUser
-): {
+): Promise<{
   ok: boolean;
   importedCount: number;
   updatedCount: number;
   errors: RowValidationError[];
   message: string;
-} {
+}> {
   const parsed = extractSheetRows(buffer);
   if (parsed.error) {
     return { ok: false, importedCount: 0, updatedCount: 0, errors: [], message: parsed.error };
@@ -920,9 +955,14 @@ export function importPpdbOrdersFromBuffer(
     };
   }
 
-  const activeYear = db
-    .prepare('SELECT id FROM academic_years WHERE is_active = 1 LIMIT 1')
-    .get() as { id: number } | undefined;
+  const [activeYear, allStudents, allUniforms] = await Promise.all([
+    db.get<{ id: number }>('SELECT id FROM academic_years WHERE is_active = 1 LIMIT 1'),
+    db.all<{ id: number; nisn: string; full_name: string }>('SELECT id, nisn, full_name FROM students'),
+    db.all<{ id: number; name: string; unit_price: number; available_sizes: string }>(
+      'SELECT id, name, unit_price, available_sizes FROM uniform_items'
+    ),
+  ]);
+
   if (!activeYear) {
     return {
       ok: false,
@@ -932,6 +972,9 @@ export function importPpdbOrdersFromBuffer(
       message: 'Belum ada Tahun Ajaran aktif di Master Data.',
     };
   }
+
+  const studentByNisn = new Map(allStudents.map((s) => [s.nisn, s]));
+  const uniformByLowerName = new Map(allUniforms.map((u) => [u.name.toLowerCase(), u]));
 
   interface GroupedStudentOrder {
     studentId: number;
@@ -953,9 +996,7 @@ export function importPpdbOrdersFromBuffer(
 
   valid.forEach((row, idx) => {
     const rowNumber = idx + 2;
-    const student = db
-      .prepare('SELECT id, full_name FROM students WHERE nisn = ?')
-      .get(row.nisn) as { id: number; full_name: string } | undefined;
+    const student = studentByNisn.get(row.nisn);
 
     if (!student) {
       dbErrors.push({
@@ -966,11 +1007,7 @@ export function importPpdbOrdersFromBuffer(
       return;
     }
 
-    const uniform = db
-      .prepare('SELECT id, name, unit_price, available_sizes FROM uniform_items WHERE LOWER(name) = LOWER(?) LIMIT 1')
-      .get(row.uniformName) as
-      | { id: number; name: string; unit_price: number; available_sizes: string }
-      | undefined;
+    const uniform = uniformByLowerName.get(row.uniformName.toLowerCase());
 
     if (!uniform) {
       dbErrors.push({
@@ -1037,23 +1074,24 @@ export function importPpdbOrdersFromBuffer(
   let importedCount = 0;
   let updatedCount = 0;
 
-  const tx = db.transaction(() => {
+  await db.transaction(async (tx) => {
     for (const orderGroup of grouped.values()) {
       const calc = calculatePpdbTotals(orderGroup.items, orderGroup.scholarshipAmount);
-      const existing = db
-        .prepare('SELECT id, paid_amount FROM ppdb_orders WHERE student_id = ? AND academic_year_id = ?')
-        .get(orderGroup.studentId, activeYear.id) as { id: number; paid_amount: number } | undefined;
+      const existing = await tx.get<{ id: number; paid_amount: number }>(
+        'SELECT id, paid_amount FROM ppdb_orders WHERE student_id = ? AND academic_year_id = ?',
+        orderGroup.studentId,
+        activeYear.id
+      );
 
       let orderId: number;
       if (existing) {
         orderId = existing.id;
         const newStatus = computePaymentStatus(calc.netBillAmount, existing.paid_amount);
-        db.prepare(
+        await tx.run(
           `UPDATE ppdb_orders
            SET total_uniform_amount = ?, scholarship_name = ?, scholarship_amount = ?,
                net_bill_amount = ?, status = ?, notes = ?, updated_at = datetime('now')
-           WHERE id = ?`
-        ).run(
+           WHERE id = ?`,
           calc.totalUniformAmount,
           orderGroup.scholarshipName,
           calc.appliedScholarship,
@@ -1062,38 +1100,36 @@ export function importPpdbOrdersFromBuffer(
           orderGroup.notes,
           orderId
         );
-        db.prepare('DELETE FROM ppdb_order_items WHERE order_id = ?').run(orderId);
+        await tx.run('DELETE FROM ppdb_order_items WHERE order_id = ?', orderId);
         updatedCount += 1;
       } else {
         const newStatus = computePaymentStatus(calc.netBillAmount, 0);
-        const ins = db
-          .prepare(
-            `INSERT INTO ppdb_orders (
-              student_id, academic_year_id, total_uniform_amount, scholarship_name,
-              scholarship_amount, net_bill_amount, paid_amount, status, notes, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
-          )
-          .run(
-            orderGroup.studentId,
-            activeYear.id,
-            calc.totalUniformAmount,
-            orderGroup.scholarshipName,
-            calc.appliedScholarship,
-            calc.netBillAmount,
-            newStatus,
-            orderGroup.notes,
-            user.id
-          );
-        orderId = ins.lastInsertRowid as number;
+        const ins = await tx.run(
+          `INSERT INTO ppdb_orders (
+             student_id, academic_year_id, total_uniform_amount, scholarship_name,
+             scholarship_amount, net_bill_amount, paid_amount, status, notes, created_by
+           ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+          orderGroup.studentId,
+          activeYear.id,
+          calc.totalUniformAmount,
+          orderGroup.scholarshipName,
+          calc.appliedScholarship,
+          calc.netBillAmount,
+          newStatus,
+          orderGroup.notes,
+          user.id
+        );
+        orderId = ins.lastInsertRowid;
         importedCount += 1;
       }
 
-      const itemStmt = db.prepare(
-        `INSERT INTO ppdb_order_items (order_id, uniform_item_id, size, quantity, unit_price, subtotal)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      );
+      const itemSql = `
+        INSERT INTO ppdb_order_items (order_id, uniform_item_id, size, quantity, unit_price, subtotal)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `;
       for (const it of orderGroup.items) {
-        itemStmt.run(
+        await tx.run(
+          itemSql,
           orderId,
           it.uniformItemId,
           it.size,
@@ -1105,8 +1141,7 @@ export function importPpdbOrdersFromBuffer(
     }
   });
 
-  tx();
-  logActivity(
+  await logActivity(
     user,
     'IMPORT_PPDB_ORDERS_EXCEL',
     'PPDB',
