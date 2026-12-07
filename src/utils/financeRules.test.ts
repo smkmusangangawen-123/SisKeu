@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculatePpdbTotals,
+  canAccessExpenseScope,
   canAccessReportScope,
   canAccessSppCampus,
   canManageAdminBills,
   computePaymentStatus,
   findDuplicateStudentNisns,
+  getAllowedExpenseScopes,
+  numberToIndonesianWords,
   resolveBillOverwriteScopes,
   resolveEffectivePermissions,
   validateBillImportRows,
@@ -242,4 +245,30 @@ test('findDuplicateStudentNisns flags duplicate NISNs in same Excel sheet before
   assert.equal(dupErrors[0].rowNumber, 3);
   assert.equal(dupErrors[0].field, 'nisn');
 });
+
+test('getAllowedExpenseScopes isolates Bendahara roles and grants Super Admin full access', () => {
+  const adminScopes = getAllowedExpenseScopes('super_admin', []);
+  assert.deepEqual(adminScopes, ['ppdb', 'spp_1', 'spp_2', 'pengembangan']);
+
+  const spp1Perms = resolveEffectivePermissions('bendahara_spp_1', []);
+  assert.deepEqual(getAllowedExpenseScopes('bendahara_spp_1', spp1Perms), ['spp_1']);
+  assert.equal(canAccessExpenseScope('bendahara_spp_1', spp1Perms, 'spp_1'), true);
+  assert.equal(canAccessExpenseScope('bendahara_spp_1', spp1Perms, 'spp_2'), false);
+  assert.equal(canAccessExpenseScope('bendahara_spp_1', spp1Perms, 'ppdb'), false);
+
+  const ppdbDelegated = resolveEffectivePermissions('bendahara_ppdb', ['module_pengembangan']);
+  assert.deepEqual(getAllowedExpenseScopes('bendahara_ppdb', ppdbDelegated), [
+    'ppdb',
+    'pengembangan',
+  ]);
+});
+
+test('numberToIndonesianWords formats Rupiah amounts into valid Indonesian Terbilang', () => {
+  assert.equal(numberToIndonesianWords(0), 'Nol Rupiah');
+  assert.equal(numberToIndonesianWords(1500), 'Seribu Lima Ratus Rupiah');
+  assert.equal(numberToIndonesianWords(350000), 'Tiga Ratus Lima Puluh Ribu Rupiah');
+  assert.equal(numberToIndonesianWords(1250000), 'Satu Juta Dua Ratus Lima Puluh Ribu Rupiah');
+  assert.equal(numberToIndonesianWords(11500000), 'Sebelas Juta Lima Ratus Ribu Rupiah');
+});
+
 

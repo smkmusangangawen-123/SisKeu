@@ -12,6 +12,7 @@ import {
   type UserAccount,
 } from '../types/finance';
 import { formatRupiah } from '../utils/financeRules';
+import { SignatureBlockPreview } from './SignatureBlockPreview';
 
 interface ReportsViewProps {
   scope: ReportScope;
@@ -220,56 +221,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
 
   const renderSignatures = (profile: SchoolProfile) => (
-    <div className="pt-6 grid grid-cols-2 gap-8 text-xs text-slate-900">
-      <div className="pl-4">
-        <p>Mengetahui,</p>
-        <p>Kepala Sekolah</p>
-        <div className="h-16 my-2 flex items-center gap-2 relative">
-          {profile.stampData && (
-            <img
-              src={profile.stampData}
-              alt="Stempel Sekolah"
-              className="h-14 w-14 object-contain opacity-85"
-            />
-          )}
-          {profile.headmasterSignatureData && (
-            <img
-              src={profile.headmasterSignatureData}
-              alt="TTD Kepala Sekolah"
-              className="h-14 object-contain"
-            />
-          )}
-        </div>
-        <p className="font-bold underline">{profile.headmasterName}</p>
-        <p className="text-slate-600">{profile.headmasterNip}</p>
-      </div>
-
-      <div className="pl-8 sm:pl-24">
-        <p>
-          {profile.city}, {todayFormatted}
-        </p>
-        <p>
-          {user.role === 'super_admin'
-            ? scopeInfo.treasurerTitle
-            : `${scopeInfo.treasurerTitle} (${user.name})`}
-        </p>
-        <div className="h-16 my-2 flex items-center">
-          {profile.treasurerSignatureData && (
-            <img
-              src={profile.treasurerSignatureData}
-              alt="TTD Bendahara"
-              className="h-14 object-contain"
-            />
-          )}
-        </div>
-        <p className="font-bold underline">
-          {user.role === 'super_admin' ? profile.mainTreasurerName : user.name}
-        </p>
-        <p className="text-slate-600">
-          {user.role === 'super_admin' ? profile.mainTreasurerNip : user.nipNiy}
-        </p>
-      </div>
-    </div>
+    <SignatureBlockPreview
+      profile={profile}
+      dateCityLine={`${profile.city}, ${todayFormatted}`}
+      treasurerTitle={
+        user.role === 'super_admin'
+          ? scopeInfo.treasurerTitle
+          : `${scopeInfo.treasurerTitle} (${user.name})`
+      }
+      treasurerName={user.role === 'super_admin' ? profile.mainTreasurerName : user.name}
+      treasurerNip={user.role === 'super_admin' ? profile.mainTreasurerNip : user.nipNiy}
+    />
   );
 
   const selectClass =

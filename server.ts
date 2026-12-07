@@ -4,22 +4,27 @@ import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import type {
-  CampusNumber,
-  DashboardBackgroundConfig,
-  PaymentStatus,
-  PermissionKey,
-  PpdbOrderItemInput,
-  ReportScope,
-  UserRole,
+import {
+  EXPENSE_SCOPE_LABELS,
+  type CampusNumber,
+  type DashboardBackgroundConfig,
+  type ExpenseScope,
+  type PaymentStatus,
+  type PermissionKey,
+  type PpdbOrderItemInput,
+  type ReportScope,
+  type UserRole,
 } from './src/types/finance';
 import {
   calculatePpdbTotals,
+  canAccessExpenseScope,
   canAccessReportScope,
   canManageAdminBills,
   computePaymentStatus,
+  getAllowedExpenseScopes,
   resolveEffectivePermissions,
 } from './src/utils/financeRules';
+import { normalizeSignatureLayout } from './src/utils/signatureLayout';
 import {
   assertCampusAccess,
   createAuthMiddleware,
@@ -49,6 +54,15 @@ import {
   getSchoolProfile,
   queryIntegratedReport,
 } from './server/reports';
+import {
+  generateExpenseRecapExcelBuffer,
+  generateExpenseRecapPdfBuffer,
+  generateExpenseReceiptPdfBuffer,
+  generateNextVoucherNo,
+  getExpenseById,
+  queryExpenses,
+  type ExpenseFilterParams,
+} from './server/expenses';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -624,37 +638,59 @@ app.get('/api/admin/school-profile', requireAuth, (_req: Request, res: Response)
 
 app.put('/api/admin/school-profile', requireAuth, requirePermission('module_master_data'), (req: Request, res: Response) => {
   const p = req.body || {};
+  const existing = getSchoolProfile();
+
+  const resolveNullableImage = (incoming: unknown, current: string | null): string | null => {
+    if (incoming === null) return null;
+    if (typeof incoming === 'string') {
+      const trimmed = incoming.trim();
+      return trimmed ? trimmed : null;
+    }
+    return current;
+  };
+
+  const nextLogo = resolveNullableImage(p.logoData, existing.logoData);
+  const nextHmSig = resolveNullableImage(p.headmasterSignatureData, existing.headmasterSignatureData);
+  const nextTrSig = resolveNullableImage(p.treasurerSignatureData, existing.treasurerSignatureData);
+  const nextStamp = resolveNullableImage(p.stampData, existing.stampData);
+  const nextLayout =
+    p.signatureLayout !== undefined
+      ? normalizeSignatureLayout(p.signatureLayout)
+      : normalizeSignatureLayout(existing.signatureLayout);
+
   db.prepare(`
     UPDATE school_profile SET
       school_name = ?, foundation_name = ?, npsn = ?, address = ?, phone = ?,
       email = ?, website = ?, city = ?, headmaster_name = ?, headmaster_nip = ?,
       main_treasurer_name = ?, main_treasurer_nip = ?,
-      logo_data = COALESCE(?, logo_data),
-      headmaster_signature_data = COALESCE(?, headmaster_signature_data),
-      treasurer_signature_data = COALESCE(?, treasurer_signature_data),
-      stamp_data = COALESCE(?, stamp_data),
+      logo_data = ?,
+      headmaster_signature_data = ?,
+      treasurer_signature_data = ?,
+      stamp_data = ?,
+      signature_layout = ?,
       updated_at = datetime('now')
     WHERE id = 1
   `).run(
-    String(p.schoolName || '').trim(),
-    String(p.foundationName || '').trim(),
-    String(p.npsn || '').trim(),
-    String(p.address || '').trim(),
-    String(p.phone || '').trim(),
-    String(p.email || '').trim(),
-    String(p.website || '').trim(),
-    String(p.city || '').trim(),
-    String(p.headmasterName || '').trim(),
-    String(p.headmasterNip || '').trim(),
-    String(p.mainTreasurerName || '').trim(),
-    String(p.mainTreasurerNip || '').trim(),
-    p.logoData === undefined ? null : p.logoData,
-    p.headmasterSignatureData === undefined ? null : p.headmasterSignatureData,
-    p.treasurerSignatureData === undefined ? null : p.treasurerSignatureData,
-    p.stampData === undefined ? null : p.stampData
+    String(p.schoolName ?? existing.schoolName).trim(),
+    String(p.foundationName ?? existing.foundationName).trim(),
+    String(p.npsn ?? existing.npsn).trim(),
+    String(p.address ?? existing.address).trim(),
+    String(p.phone ?? existing.phone).trim(),
+    String(p.email ?? existing.email).trim(),
+    String(p.website ?? existing.website).trim(),
+    String(p.city ?? existing.city).trim(),
+    String(p.headmasterName ?? existing.headmasterName).trim(),
+    String(p.headmasterNip ?? existing.headmasterNip).trim(),
+    String(p.mainTreasurerName ?? existing.mainTreasurerName).trim(),
+    String(p.mainTreasurerNip ?? existing.mainTreasurerNip).trim(),
+    nextLogo,
+    nextHmSig,
+    nextTrSig,
+    nextStamp,
+    JSON.stringify(nextLayout)
   );
 
-  logActivity(req.user!, 'UPDATE_SCHOOL_PROFILE', 'Master Data', 'Memperbarui profil sekolah, kop surat, dan tanda tangan digital.');
+  logActivity(req.user!, 'UPDATE_SCHOOL_PROFILE', 'Master Data', 'Memperbarui profil sekolah, kop surat, gambar TTD/stempel, dan tata letak tanda tangan.');
   res.json({ profile: getSchoolProfile() });
 });
 
@@ -2333,6 +2369,425 @@ app.get('/api/reports/export/:format', requireAuth, async (req: Request, res: Re
     console.error('Export error:', err);
     res.status(500).json({ error: 'Gagal menghasilkan dokumen laporan.' });
   }
+});
+
+// ========================
+// EXPENSES (PENGELUARAN PER ROLE BENDAHARA & SUPER ADMIN)
+// ========================
+function parseExpenseScopeParam(raw: unknown): ExpenseScope | null {
+  const val = String(raw || '').trim();
+  if (val === 'ppdb' || val === 'spp_1' || val === 'spp_2' || val === 'pengembangan') {
+    return val;
+  }
+  return null;
+}
+
+function parseExpenseFilters(query: Request['query']): {
+  filters: ExpenseFilterParams;
+  requestedInvalidScope: string | null;
+} {
+  const rawScope = String(query.scope || '').trim();
+  const parsedScope = parseExpenseScopeParam(rawScope);
+  const startRaw = String(query.startDate || '').trim();
+  const endRaw = String(query.endDate || '').trim();
+  const catRaw = String(query.category || '').trim();
+  const searchRaw = String(query.search || '').trim();
+
+  return {
+    filters: {
+      scope: parsedScope,
+      month: parsePositiveInt(query.month),
+      year: parsePositiveInt(query.year),
+      startDate: /^\d{4}-\d{2}-\d{2}$/.test(startRaw) ? startRaw : null,
+      endDate: /^\d{4}-\d{2}-\d{2}$/.test(endRaw) ? endRaw : null,
+      category: catRaw || null,
+      search: searchRaw || null,
+    },
+    requestedInvalidScope: rawScope && rawScope !== 'all' ? (parsedScope ? null : rawScope) : null,
+  };
+}
+
+function buildExpensePeriodLabel(filters: ExpenseFilterParams): string {
+  const months = [
+    '',
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+  if (filters.startDate || filters.endDate) {
+    return `${filters.startDate || '...'} s.d. ${filters.endDate || '...'}`;
+  }
+  if (filters.month && filters.year) {
+    return `${months[filters.month] || filters.month} ${filters.year}`;
+  }
+  if (filters.month) {
+    return `Bulan ${months[filters.month] || filters.month}`;
+  }
+  if (filters.year) {
+    return `Tahun ${filters.year}`;
+  }
+  return 'Semua Periode';
+}
+
+app.get('/api/expenses', requireAuth, (req: Request, res: Response) => {
+  const allowedScopes = getAllowedExpenseScopes(req.user!.role, req.user!.effectivePermissions);
+  if (allowedScopes.length === 0) {
+    res.status(403).json({ error: 'Akses ditolak: Anda tidak memiliki akses modul pengeluaran.' });
+    return;
+  }
+
+  const { filters, requestedInvalidScope } = parseExpenseFilters(req.query);
+  if (requestedInvalidScope) {
+    res.status(400).json({ error: 'Pos pengeluaran tidak valid.' });
+    return;
+  }
+  if (filters.scope && !canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, filters.scope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak melihat pengeluaran pos dana ini.',
+    });
+    return;
+  }
+
+  const result = queryExpenses(req.user!, filters);
+  const schoolProfile = getSchoolProfile();
+  res.json({ ...result, schoolProfile });
+});
+
+app.get('/api/expenses/export', requireAuth, async (req: Request, res: Response) => {
+  const allowedScopes = getAllowedExpenseScopes(req.user!.role, req.user!.effectivePermissions);
+  if (allowedScopes.length === 0) {
+    res.status(403).json({ error: 'Akses ditolak: Anda tidak memiliki akses export pengeluaran.' });
+    return;
+  }
+
+  const format = String(req.query.format || 'xlsx').toLowerCase();
+  const { filters, requestedInvalidScope } = parseExpenseFilters(req.query);
+  if (requestedInvalidScope) {
+    res.status(400).json({ error: 'Pos pengeluaran tidak valid.' });
+    return;
+  }
+  if (filters.scope && !canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, filters.scope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak mengekspor pengeluaran pos dana ini.',
+    });
+    return;
+  }
+
+  const result = queryExpenses(req.user!, filters);
+  const school = getSchoolProfile();
+  const scopeLabel = filters.scope
+    ? EXPENSE_SCOPE_LABELS[filters.scope]
+    : allowedScopes.length === 1
+    ? EXPENSE_SCOPE_LABELS[allowedScopes[0] as ExpenseScope]
+    : 'Semua Pos Bendahara';
+  const titleLabel = `Rekap Laporan Pengeluaran (${scopeLabel})`;
+  const periodLabel = buildExpensePeriodLabel(filters);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safeScope = filters.scope || (allowedScopes.length === 1 ? allowedScopes[0] : 'semua_pos');
+
+  try {
+    if (format === 'xlsx') {
+      const buf = generateExpenseRecapExcelBuffer(
+        result.expenses,
+        result.categoryRecap,
+        result.scopeRecap,
+        school,
+        titleLabel,
+        periodLabel
+      );
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="Rekap_Pengeluaran_${safeScope}_${stamp}.xlsx"`
+      );
+      res.send(buf);
+      return;
+    }
+
+    if (format === 'pdf') {
+      const buf = await generateExpenseRecapPdfBuffer(
+        result.expenses,
+        result.categoryRecap,
+        school,
+        req.user!,
+        titleLabel,
+        periodLabel,
+        scopeLabel
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="Rekap_Pengeluaran_${safeScope}_${stamp}.pdf"`
+      );
+      res.send(buf);
+      return;
+    }
+
+    res.status(400).json({ error: 'Format export pengeluaran harus xlsx atau pdf.' });
+  } catch (err) {
+    console.error('Expense export error:', err);
+    res.status(500).json({ error: 'Gagal mengekspor laporan pengeluaran.' });
+  }
+});
+
+app.get('/api/expenses/:id/receipt-pdf', requireAuth, async (req: Request, res: Response) => {
+  const id = parsePositiveInt(req.params.id);
+  if (!id) {
+    res.status(400).json({ error: 'ID pengeluaran tidak valid.' });
+    return;
+  }
+
+  const expense = getExpenseById(id);
+  if (!expense) {
+    res.status(404).json({ error: 'Data pengeluaran tidak ditemukan.' });
+    return;
+  }
+
+  if (!canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, expense.expenseScope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak mencetak bukti pengeluaran pos dana ini.',
+    });
+    return;
+  }
+
+  try {
+    const school = getSchoolProfile();
+    const buf = await generateExpenseReceiptPdfBuffer(expense, school);
+    const cleanVoucher = expense.voucherNo.replace(/[^A-Za-z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Bukti_Pengeluaran_${cleanVoucher}.pdf"`
+    );
+    res.send(buf);
+  } catch (err) {
+    console.error('Receipt PDF error:', err);
+    res.status(500).json({ error: 'Gagal menghasilkan PDF bukti pengeluaran.' });
+  }
+});
+
+app.post('/api/expenses', requireAuth, (req: Request, res: Response) => {
+  const allowedScopes = getAllowedExpenseScopes(req.user!.role, req.user!.effectivePermissions);
+  if (allowedScopes.length === 0) {
+    res.status(403).json({ error: 'Akses ditolak: Anda tidak memiliki akses mencatat pengeluaran.' });
+    return;
+  }
+
+  const rawScope = req.body?.expenseScope || allowedScopes[0];
+  const expenseScope = parseExpenseScopeParam(rawScope);
+  if (!expenseScope) {
+    res.status(400).json({ error: 'Pos dana pengeluaran tidak valid.' });
+    return;
+  }
+
+  if (!canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, expenseScope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak mencatat pengeluaran pada pos dana ini.',
+    });
+    return;
+  }
+
+  const title = String(req.body?.title || '').trim();
+  const recipientName = String(req.body?.recipientName || '').trim();
+  const category = String(req.body?.category || '').trim() || 'Operasional Sekolah';
+  const amount = Math.round(Number(req.body?.amount) || 0);
+  const expenseDate = String(req.body?.expenseDate || '').trim() || new Date().toISOString().slice(0, 10);
+  const paymentMethod = String(req.body?.paymentMethod || 'Tunai').trim() || 'Tunai';
+  const notes = String(req.body?.notes || '').trim();
+  const requestedVoucher = String(req.body?.voucherNo || '').trim().toUpperCase();
+
+  if (!title) {
+    res.status(400).json({ error: 'Uraian / keperluan pengeluaran wajib diisi.' });
+    return;
+  }
+  if (!recipientName) {
+    res.status(400).json({ error: 'Nama penerima / vendor wajib diisi.' });
+    return;
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    res.status(400).json({ error: 'Nominal pengeluaran harus lebih dari Rp 0.' });
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
+    res.status(400).json({ error: 'Format tanggal harus YYYY-MM-DD.' });
+    return;
+  }
+
+  const voucherNo = requestedVoucher || generateNextVoucherNo(expenseScope, expenseDate);
+  const dup = db.prepare('SELECT id FROM expenses WHERE voucher_no = ?').get(voucherNo);
+  if (dup) {
+    res.status(409).json({ error: `Nomor bukti "${voucherNo}" sudah digunakan.` });
+    return;
+  }
+
+  const info = db
+    .prepare(
+      `INSERT INTO expenses (
+        voucher_no, expense_scope, category, title, recipient_name, amount,
+        expense_date, payment_method, notes, recorded_by, recorded_by_name,
+        recorded_by_nip, recorded_by_role
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      voucherNo,
+      expenseScope,
+      category,
+      title,
+      recipientName,
+      amount,
+      expenseDate,
+      paymentMethod,
+      notes,
+      req.user!.id,
+      req.user!.name,
+      req.user!.nipNiy || '-',
+      req.user!.role
+    );
+
+  const created = getExpenseById(Number(info.lastInsertRowid));
+  logActivity(
+    req.user!,
+    'CREATE_EXPENSE',
+    `Pengeluaran (${EXPENSE_SCOPE_LABELS[expenseScope]})`,
+    `Mencatat pengeluaran ${voucherNo}: ${title} kepada ${recipientName} sebesar Rp ${amount.toLocaleString('id-ID')}.`
+  );
+
+  res.status(201).json({ expense: created });
+});
+
+app.put('/api/expenses/:id', requireAuth, (req: Request, res: Response) => {
+  const id = parsePositiveInt(req.params.id);
+  if (!id) {
+    res.status(400).json({ error: 'ID pengeluaran tidak valid.' });
+    return;
+  }
+
+  const existing = getExpenseById(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Data pengeluaran tidak ditemukan.' });
+    return;
+  }
+
+  if (!canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, existing.expenseScope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak mengubah pengeluaran pos dana ini.',
+    });
+    return;
+  }
+
+  const targetScope = parseExpenseScopeParam(req.body?.expenseScope || existing.expenseScope);
+  if (!targetScope) {
+    res.status(400).json({ error: 'Pos dana pengeluaran tidak valid.' });
+    return;
+  }
+  if (!canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, targetScope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak memindahkan pengeluaran ke pos dana tersebut.',
+    });
+    return;
+  }
+
+  const title = String(req.body?.title ?? existing.title).trim();
+  const recipientName = String(req.body?.recipientName ?? existing.recipientName).trim();
+  const category = String(req.body?.category ?? existing.category).trim();
+  const amount = Math.round(Number(req.body?.amount ?? existing.amount) || 0);
+  const expenseDate = String(req.body?.expenseDate ?? existing.expenseDate).trim();
+  const paymentMethod = String(req.body?.paymentMethod ?? existing.paymentMethod).trim() || 'Tunai';
+  const notes = String(req.body?.notes ?? existing.notes).trim();
+  const voucherNo = String(req.body?.voucherNo ?? existing.voucherNo).trim().toUpperCase();
+
+  if (!voucherNo || !title || !recipientName || !category) {
+    res.status(400).json({ error: 'No. bukti, uraian, kategori, dan penerima wajib diisi.' });
+    return;
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    res.status(400).json({ error: 'Nominal pengeluaran harus lebih dari Rp 0.' });
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
+    res.status(400).json({ error: 'Format tanggal harus YYYY-MM-DD.' });
+    return;
+  }
+
+  const dup = db
+    .prepare('SELECT id FROM expenses WHERE voucher_no = ? AND id != ?')
+    .get(voucherNo, id);
+  if (dup) {
+    res.status(409).json({ error: `Nomor bukti "${voucherNo}" sudah dipakai transaksi lain.` });
+    return;
+  }
+
+  db.prepare(
+    `UPDATE expenses
+     SET voucher_no = ?, expense_scope = ?, category = ?, title = ?,
+         recipient_name = ?, amount = ?, expense_date = ?, payment_method = ?,
+         notes = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(
+    voucherNo,
+    targetScope,
+    category,
+    title,
+    recipientName,
+    amount,
+    expenseDate,
+    paymentMethod,
+    notes,
+    id
+  );
+
+  const updated = getExpenseById(id);
+  logActivity(
+    req.user!,
+    'UPDATE_EXPENSE',
+    `Pengeluaran (${EXPENSE_SCOPE_LABELS[targetScope]})`,
+    `Memperbarui pengeluaran ${voucherNo}: ${title} (${recipientName}) menjadi Rp ${amount.toLocaleString('id-ID')}.`
+  );
+
+  res.json({ expense: updated });
+});
+
+app.delete('/api/expenses/:id', requireAuth, (req: Request, res: Response) => {
+  const id = parsePositiveInt(req.params.id);
+  if (!id) {
+    res.status(400).json({ error: 'ID pengeluaran tidak valid.' });
+    return;
+  }
+
+  const existing = getExpenseById(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Data pengeluaran tidak ditemukan.' });
+    return;
+  }
+
+  if (!canAccessExpenseScope(req.user!.role, req.user!.effectivePermissions, existing.expenseScope)) {
+    res.status(403).json({
+      error: 'Akses ditolak: Anda tidak berhak menghapus pengeluaran pos dana ini.',
+    });
+    return;
+  }
+
+  db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
+  logActivity(
+    req.user!,
+    'DELETE_EXPENSE',
+    `Pengeluaran (${EXPENSE_SCOPE_LABELS[existing.expenseScope]})`,
+    `Menghapus pengeluaran ${existing.voucherNo}: ${existing.title}.`
+  );
+
+  res.json({ ok: true });
 });
 
 // ========================

@@ -1,3 +1,5 @@
+import type { SignatureLayoutConfig } from '../utils/signatureLayout';
+
 export type UserRole =
   | 'super_admin'
   | 'bendahara_ppdb'
@@ -61,6 +63,7 @@ export interface SchoolProfile {
   headmasterSignatureData: string | null;
   treasurerSignatureData: string | null;
   stampData: string | null;
+  signatureLayout?: SignatureLayoutConfig;
   updatedAt: string;
 }
 
@@ -281,3 +284,57 @@ export const MONTHS_ID = [
   { value: 11, label: 'November' },
   { value: 12, label: 'Desember' },
 ];
+
+export type ExpenseScope = 'ppdb' | 'spp_1' | 'spp_2' | 'pengembangan';
+
+export const EXPENSE_SCOPE_LABELS: Record<ExpenseScope, string> = {
+  ppdb: 'PPDB & Seragam',
+  spp_1: 'SPP Kampus 1',
+  spp_2: 'SPP Kampus 2',
+  pengembangan: 'Dana Pengembangan',
+};
+
+export const EXPENSE_CATEGORIES = [
+  'Operasional Sekolah',
+  'Perlengkapan & ATK',
+  'Pengadaan Seragam / Vendor',
+  'Sarana & Prasarana',
+  'Kegiatan & Kesiswaan',
+  'Honorarium & Konsumsi',
+  'Pemeliharaan & Listrik/Internet',
+  'Lainnya',
+] as const;
+
+export interface ExpenseRecord {
+  id: number;
+  voucherNo: string;
+  expenseScope: ExpenseScope;
+  category: string;
+  title: string;
+  recipientName: string;
+  amount: number;
+  expenseDate: string;
+  paymentMethod: string;
+  notes: string;
+  recordedBy: number | null;
+  recordedByName: string;
+  recordedByNip: string;
+  recordedByRole: string;
+  recordedBySignatureData: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpenseCategoryRecap {
+  category: string;
+  count: number;
+  totalAmount: number;
+}
+
+export interface ExpenseScopeRecap {
+  expenseScope: ExpenseScope;
+  label: string;
+  count: number;
+  totalAmount: number;
+}
+

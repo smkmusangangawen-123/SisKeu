@@ -6,11 +6,13 @@ import {
   FileSpreadsheet,
   GraduationCap,
   LayoutDashboard,
+  Receipt,
   ShieldCheck,
   Upload,
   Wallet,
 } from 'lucide-react';
 import { ROLE_LABELS, type UserAccount } from '../types/finance';
+import { getAllowedExpenseScopes } from '../utils/financeRules';
 
 export type NavSection =
   | 'dashboard'
@@ -18,6 +20,7 @@ export type NavSection =
   | 'spp_1'
   | 'spp_2'
   | 'pengembangan'
+  | 'expenses'
   | 'import'
   | 'report_ppdb'
   | 'report_spp_1'
@@ -43,6 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const perms = user.effectivePermissions;
   const isAdmin = user.role === 'super_admin';
+  const hasExpenseAccess = getAllowedExpenseScopes(user.role, perms).length > 0;
 
   const navItems: {
     id: NavSection;
@@ -103,6 +107,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Laporan Pengembangan',
       icon: <FileBarChart2 className="w-4 h-4 shrink-0" />,
       visible: isAdmin || perms.includes('module_pengembangan'),
+    },
+    {
+      id: 'expenses',
+      label: isAdmin ? 'Pengeluaran (Semua Pos)' : 'Pengeluaran',
+      icon: <Receipt className="w-4 h-4 shrink-0" />,
+      visible: hasExpenseAccess,
     },
     {
       id: 'import',

@@ -625,3 +625,105 @@ export function findDuplicateStudentNisns(
   return errors;
 }
 
+export type ExpenseScopeRule = 'ppdb' | 'spp_1' | 'spp_2' | 'pengembangan';
+
+export const ALL_EXPENSE_SCOPES: ExpenseScopeRule[] = [
+  'ppdb',
+  'spp_1',
+  'spp_2',
+  'pengembangan',
+];
+
+/**
+ * Resolves which expense fund scopes a user can view, record, and export.
+ * Super Admin sees all 4 Bendahara scopes; each Bendahara is strictly isolated to their authorized pos/module.
+ */
+export function getAllowedExpenseScopes(
+  role: UserRole,
+  effectivePermissions: PermissionKey[]
+): ExpenseScopeRule[] {
+  if (role === 'super_admin') {
+    return [...ALL_EXPENSE_SCOPES];
+  }
+  const scopes: ExpenseScopeRule[] = [];
+  if (effectivePermissions.includes('module_ppdb')) scopes.push('ppdb');
+  if (effectivePermissions.includes('module_spp_campus_1')) scopes.push('spp_1');
+  if (effectivePermissions.includes('module_spp_campus_2')) scopes.push('spp_2');
+  if (effectivePermissions.includes('module_pengembangan')) scopes.push('pengembangan');
+  return scopes;
+}
+
+export function canAccessExpenseScope(
+  role: UserRole,
+  effectivePermissions: PermissionKey[],
+  scope: ExpenseScopeRule
+): boolean {
+  return getAllowedExpenseScopes(role, effectivePermissions).includes(scope);
+}
+
+const INDONESIAN_ONES = [
+  '',
+  'Satu',
+  'Dua',
+  'Tiga',
+  'Empat',
+  'Lima',
+  'Enam',
+  'Tujuh',
+  'Delapan',
+  'Sembilan',
+  'Sepuluh',
+  'Sebelas',
+];
+
+function terbilangCore(n: number): string {
+  if (n < 12) return INDONESIAN_ONES[n];
+  if (n < 20) return `${terbilangCore(n - 10)} Belas`;
+  if (n < 100) {
+    const tens = Math.floor(n / 10);
+    const rem = n % 10;
+    return `${terbilangCore(tens)} Puluh${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  if (n < 200) {
+    const rem = n % 100;
+    return `Seratus${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  if (n < 1000) {
+    const hundreds = Math.floor(n / 100);
+    const rem = n % 100;
+    return `${terbilangCore(hundreds)} Ratus${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  if (n < 2000) {
+    const rem = n % 1000;
+    return `Seribu${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  if (n < 1_000_000) {
+    const thousands = Math.floor(n / 1000);
+    const rem = n % 1000;
+    return `${terbilangCore(thousands)} Ribu${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  if (n < 1_000_000_000) {
+    const millions = Math.floor(n / 1_000_000);
+    const rem = n % 1_000_000;
+    return `${terbilangCore(millions)} Juta${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  if (n < 1_000_000_000_000) {
+    const billions = Math.floor(n / 1_000_000_000);
+    const rem = n % 1_000_000_000;
+    return `${terbilangCore(billions)} Miliar${rem ? ` ${terbilangCore(rem)}` : ''}`;
+  }
+  const trillions = Math.floor(n / 1_000_000_000_000);
+  const rem = n % 1_000_000_000_000;
+  return `${terbilangCore(trillions)} Triliun${rem ? ` ${terbilangCore(rem)}` : ''}`;
+}
+
+/**
+ * Converts an integer Rupiah amount into formal Indonesian Terbilang words for printed receipts.
+ */
+export function numberToIndonesianWords(amount: number): string {
+  const clean = Math.max(0, Math.round(Number(amount) || 0));
+  if (clean === 0) return 'Nol Rupiah';
+  return `${terbilangCore(clean).replace(/\s+/g, ' ').trim()} Rupiah`;
+}
+
+

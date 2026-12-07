@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, downloadAuthorizedFile } from '../lib/api';
 import { formatRupiah, resolveEffectivePermissions } from '../utils/financeRules';
+import { SignatureLayoutEditor } from './SignatureLayoutEditor';
 import {
   MONTHS_ID,
   PERMISSION_LABELS,
@@ -1795,56 +1796,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-200 mb-1">Logo Sekolah (Kop Surat)</label>
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                onChange={(e) => handleFileToDataUri(e.target.files?.[0], 'logoData')}
-                className="text-xs w-full text-slate-300"
-              />
-              {school.logoData && (
-                <img src={school.logoData} alt="Logo" className="h-14 mt-2 object-contain bg-white rounded-lg p-1" />
-              )}
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-200 mb-1">TTD Kepala Sekolah (PNG)</label>
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                onChange={(e) => handleFileToDataUri(e.target.files?.[0], 'headmasterSignatureData')}
-                className="text-xs w-full text-slate-300"
-              />
-              {school.headmasterSignatureData && (
-                <img src={school.headmasterSignatureData} alt="TTD Kepsek" className="h-14 mt-2 object-contain bg-white rounded-lg p-1" />
-              )}
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-200 mb-1">TTD Bendahara (PNG)</label>
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                onChange={(e) => handleFileToDataUri(e.target.files?.[0], 'treasurerSignatureData')}
-                className="text-xs w-full text-slate-300"
-              />
-              {school.treasurerSignatureData && (
-                <img src={school.treasurerSignatureData} alt="TTD Bendahara" className="h-14 mt-2 object-contain bg-white rounded-lg p-1" />
-              )}
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-200 mb-1">Stempel Sekolah (PNG)</label>
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                onChange={(e) => handleFileToDataUri(e.target.files?.[0], 'stampData')}
-                className="text-xs w-full text-slate-300"
-              />
-              {school.stampData && (
-                <img src={school.stampData} alt="Stempel" className="h-14 mt-2 object-contain bg-white rounded-lg p-1" />
-              )}
-            </div>
-          </div>
+          <SignatureLayoutEditor
+            school={school}
+            onChangeSchool={setSchool}
+            onUploadImage={handleFileToDataUri}
+          />
 
           <div className="flex justify-end">
             <button

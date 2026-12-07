@@ -6,6 +6,7 @@ import {
   resolveDashboardBackgroundStyle,
 } from './components/BackgroundSettingsModal';
 import { DashboardView } from './components/DashboardView';
+import { ExpensesView } from './components/ExpensesView';
 import { ImportView } from './components/ImportView';
 import { LoginView } from './components/LoginView';
 import { PengembanganView } from './components/PengembanganView';
@@ -37,6 +38,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
   spp_1: 'SPP Kampus 1',
   spp_2: 'SPP Kampus 2',
   pengembangan: 'Dana Pengembangan',
+  expenses: 'Pengeluaran & Bukti Kas',
   import: 'Import Data Excel',
   report_ppdb: 'Laporan PPDB',
   report_spp_1: 'Laporan SPP Kampus 1',
@@ -219,6 +221,7 @@ export default function App() {
           {activeSection === 'pengembangan' && (
             <PengembanganView classes={meta?.classes || []} isAdmin={user.role === 'super_admin'} />
           )}
+          {activeSection === 'expenses' && <ExpensesView user={user} />}
           {activeSection === 'import' && <ImportView user={user} />}
           {activeSection === 'report_ppdb' && (
             <ReportsView

@@ -23,6 +23,10 @@ import type {
   StudentReportLineItem,
 } from '../src/types/finance';
 import { computePaymentStatus, formatRupiah } from '../src/utils/financeRules';
+import {
+  computePdfSignatureGeometry,
+  normalizeSignatureLayout,
+} from '../src/utils/signatureLayout';
 import type { AuthenticatedUser } from './auth';
 import { db } from './db';
 
@@ -82,6 +86,7 @@ export function getSchoolProfile(): SchoolProfile {
       ? String(row.treasurer_signature_data)
       : null,
     stampData: row.stamp_data ? String(row.stamp_data) : null,
+    signatureLayout: normalizeSignatureLayout(row.signature_layout),
     updatedAt: String(row.updated_at || ''),
   };
 }
@@ -702,48 +707,70 @@ function drawPdfSignatures(
   const stampBuf = decodeDataUriBuffer(school.stampData);
   const trSigBuf = decodeDataUriBuffer(school.treasurerSignatureData);
 
-  if (stampBuf) {
-    try {
-      doc.image(stampBuf, leftX + 42, startY + 24, { width: 46, height: 46 });
-    } catch {
-      // ignore
-    }
-  }
-  if (hmSigBuf) {
-    try {
-      doc.image(hmSigBuf, leftX, startY + 28, { width: 92, height: 36 });
-    } catch {
-      // ignore
-    }
-  }
-  if (trSigBuf) {
-    try {
-      doc.image(trSigBuf, rightX, startY + 28, { width: 92, height: 36 });
-    } catch {
-      // ignore
-    }
-  }
+  const geo = computePdfSignatureGeometry(school.signatureLayout, {
+    leftX,
+    rightX,
+    areaTopY: startY + 26,
+    hasStamp: Boolean(stampBuf),
+    hasHmSig: Boolean(hmSigBuf),
+    hasTrSig: Boolean(trSigBuf),
+  });
 
   const treasurerDisplayName =
     signer.role === 'super_admin' ? school.mainTreasurerName : signer.name;
   const treasurerDisplayNip =
     signer.role === 'super_admin' ? school.mainTreasurerNip : signer.nipNiy;
 
+  const nameY = startY + 26 + geo.blockHeight + 2;
   doc
     .font('Helvetica-Bold')
     .fontSize(9)
-    .text(school.headmasterName, leftX, startY + 72)
+    .fillColor('#0F172A')
+    .text(school.headmasterName, leftX, nameY)
     .font('Helvetica')
     .fontSize(8.5)
-    .text(school.headmasterNip, leftX, startY + 85);
+    .text(school.headmasterNip, leftX, nameY + 13);
 
   doc
     .font('Helvetica-Bold')
     .fontSize(9)
-    .text(treasurerDisplayName, rightX, startY + 72)
+    .text(treasurerDisplayName, rightX, nameY)
     .font('Helvetica')
     .fontSize(8.5)
-    .text(treasurerDisplayNip, rightX, startY + 85);
+    .text(treasurerDisplayNip, rightX, nameY + 13);
+
+  // Draw stamp and signatures AFTER text so they sit above the text layer like a real document
+  if (stampBuf && geo.stamp) {
+    try {
+      doc.image(stampBuf, geo.stamp.x, geo.stamp.y, {
+        fit: [geo.stamp.size, geo.stamp.size],
+        align: 'center',
+        valign: 'center',
+      });
+    } catch {
+      // ignore
+    }
+  }
+  if (hmSigBuf && geo.headmasterSig) {
+    try {
+      doc.image(hmSigBuf, geo.headmasterSig.x, geo.headmasterSig.y, {
+        fit: [geo.headmasterSig.width, geo.headmasterSig.height],
+        valign: 'center',
+      });
+    } catch {
+      // ignore
+    }
+  }
+  if (trSigBuf && geo.treasurerSig) {
+    try {
+      doc.image(trSigBuf, geo.treasurerSig.x, geo.treasurerSig.y, {
+        fit: [geo.treasurerSig.width, geo.treasurerSig.height],
+        valign: 'center',
+      });
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export async function generateReportPdfBuffer(
@@ -888,7 +915,7 @@ export async function generateReportPdfBuffer(
         y += 40;
 
         // Dual Signatures for EVERY single student card
-        const sigY = Math.min(Math.max(y, 580), doc.page.height - 130);
+        const sigY = Math.min(Math.max(y, 560), doc.page.height - 150);
         drawPdfSignatures(doc, school, signer, meta.treasurerTitle, sigY, margin);
       });
 
@@ -1022,7 +1049,7 @@ export async function generateReportPdfBuffer(
           ];
     y = drawDataRow(totalRow, y, true, false);
 
-    if (y + 115 > doc.page.height - 30) {
+    if (y + 135 > doc.page.height - 30) {
       doc.addPage({ size: 'A4', layout: 'landscape', margin });
       y = 48;
     } else {
@@ -1104,7 +1131,8 @@ function buildDocxSignatureTable(
   signer: AuthenticatedUser,
   treasurerTitle: string,
   hmSigBuf: Buffer | null,
-  trSigBuf: Buffer | null
+  trSigBuf: Buffer | null,
+  stampBuf: Buffer | null
 ): Table {
   const treasurerDisplayName =
     signer.role === 'super_admin' ? school.mainTreasurerName : signer.name;
@@ -1117,6 +1145,39 @@ function buildDocxSignatureTable(
     left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
     right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
   };
+
+  const layout = normalizeSignatureLayout(school.signatureLayout);
+  const stampPx = Math.round(layout.stampSize * 0.75);
+  const hmSigH = Math.round(layout.headmasterSignatureSize * 0.75);
+  const hmSigW = Math.round(hmSigH * 2.15);
+  const trSigH = Math.round(layout.treasurerSignatureSize * 0.75);
+  const trSigW = Math.round(trSigH * 2.15);
+
+  const hmRuns: (ImageRun | TextRun)[] = [];
+  if (layout.stampPosition === 'right') {
+    if (hmSigBuf) {
+      hmRuns.push(new ImageRun({ data: hmSigBuf, transformation: { width: hmSigW, height: hmSigH }, type: 'png' }));
+    }
+    if (stampBuf && hmSigBuf) {
+      hmRuns.push(new TextRun({ text: '   ', size: 24 }));
+    }
+    if (stampBuf) {
+      hmRuns.push(new ImageRun({ data: stampBuf, transformation: { width: stampPx, height: stampPx }, type: 'png' }));
+    }
+  } else {
+    if (stampBuf) {
+      hmRuns.push(new ImageRun({ data: stampBuf, transformation: { width: stampPx, height: stampPx }, type: 'png' }));
+    }
+    if (stampBuf && hmSigBuf) {
+      hmRuns.push(new TextRun({ text: layout.stampPosition === 'overlap' ? ' ' : '   ', size: 24 }));
+    }
+    if (hmSigBuf) {
+      hmRuns.push(new ImageRun({ data: hmSigBuf, transformation: { width: hmSigW, height: hmSigH }, type: 'png' }));
+    }
+  }
+  if (hmRuns.length === 0) {
+    hmRuns.push(new TextRun({ text: ' ', size: 24 }));
+  }
 
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -1131,9 +1192,7 @@ function buildDocxSignatureTable(
               new Paragraph({ children: [new TextRun({ text: 'Kepala Sekolah', size: 18 })] }),
               new Paragraph({
                 spacing: { before: 120, after: 120 },
-                children: hmSigBuf
-                  ? [new ImageRun({ data: hmSigBuf, transformation: { width: 100, height: 40 }, type: 'png' })]
-                  : [new TextRun({ text: ' ', size: 24 })],
+                children: hmRuns,
               }),
               new Paragraph({ children: [new TextRun({ text: school.headmasterName, bold: true, size: 18 })] }),
               new Paragraph({ children: [new TextRun({ text: school.headmasterNip, size: 16 })] }),
@@ -1155,7 +1214,7 @@ function buildDocxSignatureTable(
               new Paragraph({
                 spacing: { before: 120, after: 120 },
                 children: trSigBuf
-                  ? [new ImageRun({ data: trSigBuf, transformation: { width: 100, height: 40 }, type: 'png' })]
+                  ? [new ImageRun({ data: trSigBuf, transformation: { width: trSigW, height: trSigH }, type: 'png' })]
                   : [new TextRun({ text: ' ', size: 24 })],
               }),
               new Paragraph({ children: [new TextRun({ text: treasurerDisplayName, bold: true, size: 18 })] }),
@@ -1177,6 +1236,7 @@ export async function generateReportDocxBuffer(
   const logoBuf = decodeDataUriBuffer(school.logoData);
   const hmSigBuf = decodeDataUriBuffer(school.headmasterSignatureData);
   const trSigBuf = decodeDataUriBuffer(school.treasurerSignatureData);
+  const stampBuf = decodeDataUriBuffer(school.stampData);
   const meta = getScopeMeta(report.scope);
 
   const makeHeaderCell = (text: string, align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT) =>
@@ -1269,7 +1329,7 @@ export async function generateReportDocxBuffer(
           }),
           itemTable,
           new Paragraph({ spacing: { before: 320 }, children: [] }),
-          buildDocxSignatureTable(school, signer, meta.treasurerTitle, hmSigBuf, trSigBuf),
+          buildDocxSignatureTable(school, signer, meta.treasurerTitle, hmSigBuf, trSigBuf, stampBuf),
         ],
       };
     });
@@ -1439,7 +1499,7 @@ export async function generateReportDocxBuffer(
           }),
           new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: classRows }),
           new Paragraph({ spacing: { before: 300 }, children: [] }),
-          buildDocxSignatureTable(school, signer, meta.treasurerTitle, hmSigBuf, trSigBuf),
+          buildDocxSignatureTable(school, signer, meta.treasurerTitle, hmSigBuf, trSigBuf, stampBuf),
         ],
       },
     ],

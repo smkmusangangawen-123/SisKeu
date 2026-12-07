@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS school_profile (
   headmaster_signature_data TEXT,
   treasurer_signature_data TEXT,
   stamp_data TEXT,
+  signature_layout TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -185,6 +186,25 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   details TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  voucher_no TEXT NOT NULL UNIQUE,
+  expense_scope TEXT NOT NULL CHECK (expense_scope IN ('ppdb', 'spp_1', 'spp_2', 'pengembangan')),
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  recipient_name TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  expense_date TEXT NOT NULL,
+  payment_method TEXT NOT NULL DEFAULT 'Tunai',
+  notes TEXT NOT NULL DEFAULT '',
+  recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  recorded_by_name TEXT NOT NULL,
+  recorded_by_nip TEXT NOT NULL DEFAULT '-',
+  recorded_by_role TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 function loadDefaultCrestDataUri(): string | null {
@@ -198,7 +218,102 @@ function loadDefaultCrestDataUri(): string | null {
   }
 }
 
+function seedSampleExpenses(): void {
+  const existingCount = (db.prepare('SELECT COUNT(*) as c FROM expenses').get() as { c: number }).c;
+  if (existingCount > 0) return;
+
+  const users = db
+    .prepare('SELECT id, username, name, nip_niy, role FROM users')
+    .all() as { id: number; username: string; name: string; nip_niy: string; role: string }[];
+  const byRole = new Map(users.map((u) => [u.role, u]));
+
+  const insertExp = db.prepare(`
+    INSERT INTO expenses (
+      voucher_no, expense_scope, category, title, recipient_name, amount,
+      expense_date, payment_method, notes, recorded_by, recorded_by_name,
+      recorded_by_nip, recorded_by_role
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const ppdbUser = byRole.get('bendahara_ppdb');
+  const spp1User = byRole.get('bendahara_spp_1');
+  const spp2User = byRole.get('bendahara_spp_2');
+  const pengUser = byRole.get('bendahara_pengembangan');
+
+  const seeds = [
+    {
+      voucherNo: 'BKK-PPDB-202608-001',
+      scope: 'ppdb',
+      category: 'Pengadaan Seragam / Vendor',
+      title: 'Pembayaran DP Konveksi Seragam Batik & Olahraga Gelombang 1',
+      recipientName: 'CV Konveksi Mandiri Blora',
+      amount: 1750000,
+      date: '2026-08-05',
+      method: 'Transfer Bank',
+      notes: 'Pelunasan tahap 1 pengadaan 35 stel seragam siswa baru.',
+      user: ppdbUser,
+    },
+    {
+      voucherNo: 'BKK-SPP1-202608-001',
+      scope: 'spp_1',
+      category: 'Pemeliharaan & Listrik/Internet',
+      title: 'Pembayaran Tagihan Listrik & Internet Fiber Kampus 1 Bulan Agustus',
+      recipientName: 'PLN & Telkom Indonesia (Kampus 1)',
+      amount: 1250000,
+      date: '2026-08-14',
+      method: 'Transfer Bank',
+      notes: 'Operasional rutin lab komputer dan ruang kelas Kampus 1.',
+      user: spp1User,
+    },
+    {
+      voucherNo: 'BKK-SPP2-202608-001',
+      scope: 'spp_2',
+      category: 'Perlengkapan & ATK',
+      title: 'Pengadaan Kertas HVS, Tinta Printer & ATK Administrasi Kampus 2',
+      recipientName: 'Toko Alat Tulis Sejahtera',
+      amount: 650000,
+      date: '2026-08-16',
+      method: 'Tunai',
+      notes: 'Kebutuhan cetak administrasi dan ujian Kampus 2.',
+      user: spp2User,
+    },
+    {
+      voucherNo: 'BKK-DEV-202608-001',
+      scope: 'pengembangan',
+      category: 'Sarana & Prasarana',
+      title: 'Peremajaan Switch Gigabit & Kabel Jaringan Lab TKJ',
+      recipientName: 'PT Jaringan Edukasi Nusantara',
+      amount: 2400000,
+      date: '2026-08-20',
+      method: 'Transfer Bank',
+      notes: 'Peningkatan infrastruktur jaringan praktikum jurusan TKJ & RPL.',
+      user: pengUser,
+    },
+  ];
+
+  for (const s of seeds) {
+    insertExp.run(
+      s.voucherNo,
+      s.scope,
+      s.category,
+      s.title,
+      s.recipientName,
+      s.amount,
+      s.date,
+      s.method,
+      s.notes,
+      s.user?.id ?? null,
+      s.user?.name ?? 'Bendahara Sekolah',
+      s.user?.nip_niy ?? '-',
+      s.user?.role ?? 'super_admin'
+    );
+  }
+}
+
 export function initDatabase(): void {
+  const hadExpensesTable = Boolean(
+    db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='expenses'").get()
+  );
   db.exec(SCHEMA_SQL);
 
   // Idempotent migration for existing databases adding users.dashboard_background
@@ -207,8 +322,17 @@ export function initDatabase(): void {
     db.exec('ALTER TABLE users ADD COLUMN dashboard_background TEXT');
   }
 
+  // Idempotent migration for existing databases adding school_profile.signature_layout
+  const schoolCols = db.prepare('PRAGMA table_info(school_profile)').all() as { name: string }[];
+  if (!schoolCols.some((c) => c.name === 'signature_layout')) {
+    db.exec('ALTER TABLE school_profile ADD COLUMN signature_layout TEXT');
+  }
+
   const userCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
   if (userCount > 0) {
+    if (!hadExpensesTable) {
+      seedSampleExpenses();
+    }
     const currentSchool = db
       .prepare('SELECT school_name FROM school_profile WHERE id = 1')
       .get() as { school_name?: string } | undefined;
@@ -587,6 +711,7 @@ export function initDatabase(): void {
   });
 
   seedTx();
+  seedSampleExpenses();
 }
 
 export function loadUserById(userId: number): AuthenticatedUser | null {
