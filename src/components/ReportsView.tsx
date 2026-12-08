@@ -12,6 +12,11 @@ import {
   type UserAccount,
 } from '../types/finance';
 import { formatRupiah } from '../utils/financeRules';
+import {
+  formatStatusLabelId,
+  getStudentBillItemLines,
+  groupStudentsByClass,
+} from '../utils/classRecap';
 import { SignatureBlockPreview } from './SignatureBlockPreview';
 
 interface ReportsViewProps {
@@ -493,147 +498,381 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           Menyusun pratinjau dokumen laporan...
         </div>
       ) : mode === 'class' ? (
-        <div className="bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-[0_25px_50px_-12px_rgba(0,0,0,0.45)] p-6 sm:p-8 print-only-area space-y-6">
-          {renderKopSurat(data.schoolProfile)}
+        (() => {
+          const classGroups = groupStudentsByClass(data.report.classRecap, data.report.students);
+          const renderStatusBadge = (stStatus: 'lunas' | 'cicilan' | 'belum_lunas') => (
+            <span
+              className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                stStatus === 'lunas'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : stStatus === 'cicilan'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-rose-100 text-rose-800'
+              }`}
+            >
+              {formatStatusLabelId(stStatus)}
+            </span>
+          );
 
-          <div className="text-center">
-            <h4 className="text-base font-bold text-slate-900 uppercase">
-              {scopeInfo.classTitle}
-            </h4>
-            <p className="text-xs text-slate-500 mt-1">
-              {campus ? `Kampus ${campus}` : 'Kampus 1 & Kampus 2'} ·{' '}
-              {month
-                ? `Bulan ${MONTHS_ID.find((m) => String(m.value) === month)?.label}`
-                : 'Semua Bulan'}{' '}
-              {year || ''}
-            </p>
-          </div>
+          return (
+            <div className="bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-[0_25px_50px_-12px_rgba(0,0,0,0.45)] p-6 sm:p-8 print-only-area space-y-6">
+              {renderKopSurat(data.schoolProfile)}
 
-          <div className="overflow-x-auto">
-            {scope === 'ppdb' ? (
-              <table className="w-full text-xs border-collapse border border-slate-300">
-                <thead className="bg-slate-900 text-white">
-                  <tr>
-                    <th className="border border-slate-700 px-2.5 py-2 text-center">No</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-left">Kelas</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-center">Kampus</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Siswa</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Beasiswa PPDB</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Tagihan PPDB Netto</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Sudah Dibayar</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Sisa Tunggakan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.report.classRecap.map((c, idx) => (
-                    <tr key={c.classId} className="even:bg-slate-50">
-                      <td className="border border-slate-300 px-2.5 py-2 text-center font-mono">{idx + 1}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 font-medium">{c.className}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-center">Kampus {c.campus}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{c.studentCount}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-amber-800">{formatRupiah(c.ppdbScholarshipTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums font-semibold">{formatRupiah(c.ppdbNetTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-800">{formatRupiah(c.grandPaidTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-800 font-semibold">{formatRupiah(c.grandRemainingTotal)}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-200 font-bold">
-                    <td colSpan={3} className="border border-slate-300 px-2.5 py-2">TOTAL KESELURUHAN</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{data.report.totals.studentCount}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.ppdbScholarshipTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.ppdbNetTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandPaidTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandRemainingTotal)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            ) : scope === 'spp_1' || scope === 'spp_2' || scope === 'pengembangan' ? (
-              <table className="w-full text-xs border-collapse border border-slate-300">
-                <thead className="bg-slate-900 text-white">
-                  <tr>
-                    <th className="border border-slate-700 px-2.5 py-2 text-center">No</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-left">Kelas</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-center">Kampus</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Siswa</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">
-                      {scope === 'pengembangan' ? 'Tagihan Pengembangan' : 'Tagihan SPP'}
-                    </th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Sudah Dibayar</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Sisa Tunggakan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.report.classRecap.map((c, idx) => (
-                    <tr key={c.classId} className="even:bg-slate-50">
-                      <td className="border border-slate-300 px-2.5 py-2 text-center font-mono">{idx + 1}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 font-medium">{c.className}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-center">Kampus {c.campus}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{c.studentCount}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums font-semibold">{formatRupiah(c.grandBillTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-800">{formatRupiah(c.grandPaidTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-800 font-semibold">{formatRupiah(c.grandRemainingTotal)}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-200 font-bold">
-                    <td colSpan={3} className="border border-slate-300 px-2.5 py-2">TOTAL KESELURUHAN</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{data.report.totals.studentCount}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandBillTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandPaidTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandRemainingTotal)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            ) : (
-              <table className="w-full text-xs border-collapse border border-slate-300">
-                <thead className="bg-slate-900 text-white">
-                  <tr>
-                    <th className="border border-slate-700 px-2.5 py-2 text-center">No</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-left">Kelas</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-center">Kampus</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Siswa</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">PPDB Net</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Beasiswa</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">SPP</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Pengembangan</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Total Tagihan</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Sudah Dibayar</th>
-                    <th className="border border-slate-700 px-2.5 py-2 text-right">Sisa Tunggakan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.report.classRecap.map((c, idx) => (
-                    <tr key={c.classId} className="even:bg-slate-50">
-                      <td className="border border-slate-300 px-2.5 py-2 text-center font-mono">{idx + 1}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 font-medium">{c.className}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-center">Kampus {c.campus}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{c.studentCount}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(c.ppdbNetTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-amber-800">{formatRupiah(c.ppdbScholarshipTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(c.sppTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(c.pengembanganTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums font-semibold">{formatRupiah(c.grandBillTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-800">{formatRupiah(c.grandPaidTotal)}</td>
-                      <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-800 font-semibold">{formatRupiah(c.grandRemainingTotal)}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-200 font-bold">
-                    <td colSpan={3} className="border border-slate-300 px-2.5 py-2">TOTAL KESELURUHAN</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{data.report.totals.studentCount}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.ppdbNetTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.ppdbScholarshipTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.sppTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.pengembanganTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandBillTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandPaidTotal)}</td>
-                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">{formatRupiah(data.report.totals.grandRemainingTotal)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            )}
-          </div>
+              <div className="text-center">
+                <h4 className="text-base font-bold text-slate-900 uppercase">
+                  {scopeInfo.classTitle}
+                </h4>
+                <p className="text-xs text-slate-500 mt-1">
+                  {campus ? `Kampus ${campus}` : 'Kampus 1 & Kampus 2'} ·{' '}
+                  {month
+                    ? `Bulan ${MONTHS_ID.find((m) => String(m.value) === month)?.label}`
+                    : 'Semua Bulan'}{' '}
+                  {year || ''}
+                </p>
+              </div>
 
-          {renderSignatures(data.schoolProfile)}
-        </div>
+              {classGroups.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500 border border-slate-200 rounded-xl bg-slate-50">
+                  Tidak ada data siswa atau kelas yang sesuai filter laporan.
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {classGroups.map(({ classInfo, students: classStudents }, cIdx) => (
+                    <section key={classInfo.classId} className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-slate-100 border border-slate-300 rounded-lg">
+                        <div className="text-xs font-bold text-slate-900">
+                          {cIdx + 1}. Kelas {classInfo.className} · Kampus {classInfo.campus}
+                          {classInfo.majorName ? ` (${classInfo.majorName})` : ''}
+                        </div>
+                        <div className="text-[11px] font-medium text-slate-600">
+                          {classStudents.length} Siswa · {classInfo.lunasCount} Lunas
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        {scope === 'ppdb' ? (
+                          <table className="w-full text-xs border-collapse border border-slate-300">
+                            <thead className="bg-slate-900 text-white">
+                              <tr>
+                                <th className="border border-slate-700 px-2.5 py-2 text-center w-10">No</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-left">NISN / NIS</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-left">Nama Siswa</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-left">Rincian Seragam &amp; Item</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">Beasiswa PPDB</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">Tagihan Netto</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">Sudah Dibayar</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">Sisa Tunggakan</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-center">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {classStudents.map((st, sIdx) => {
+                                const billLines = getStudentBillItemLines(st, 'ppdb');
+                                return (
+                                  <tr key={st.studentId} className="even:bg-slate-50 align-top">
+                                    <td className="border border-slate-300 px-2.5 py-2 text-center font-mono">{sIdx + 1}</td>
+                                    <td className="border border-slate-300 px-2.5 py-2 font-mono whitespace-nowrap">
+                                      {st.nisn} / {st.nis}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 font-medium text-slate-900">
+                                      {st.fullName}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-[11px] text-slate-700">
+                                      {billLines.length === 0 ? (
+                                        <span className="text-slate-400 italic">Belum ada tagihan seragam</span>
+                                      ) : (
+                                        <ul className="space-y-0.5">
+                                          {billLines.map((line, li) => (
+                                            <li key={li}>• {line}</li>
+                                          ))}
+                                        </ul>
+                                      )}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                                      {formatRupiah(st.ppdbScholarshipTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                                      {formatRupiah(st.ppdbNetTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-800 whitespace-nowrap">
+                                      {formatRupiah(st.grandPaidTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-800 font-semibold whitespace-nowrap">
+                                      {formatRupiah(st.grandRemainingTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-center whitespace-nowrap">
+                                      {renderStatusBadge(st.overallStatus)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              <tr className="bg-slate-100 font-bold">
+                                <td colSpan={4} className="border border-slate-300 px-2.5 py-2">
+                                  SUBTOTAL KELAS {classInfo.className} ({classInfo.studentCount} Siswa)
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-amber-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.ppdbScholarshipTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatRupiah(classInfo.ppdbNetTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandPaidTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandRemainingTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-center text-[11px] text-slate-600">
+                                  {classInfo.lunasCount}/{classInfo.studentCount} Lunas
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        ) : scope === 'spp_1' || scope === 'spp_2' || scope === 'pengembangan' ? (
+                          <table className="w-full text-xs border-collapse border border-slate-300">
+                            <thead className="bg-slate-900 text-white">
+                              <tr>
+                                <th className="border border-slate-700 px-2.5 py-2 text-center w-10">No</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-left">NISN / NIS</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-left">Nama Siswa</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-left">Rincian Tagihan</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">
+                                  {scope === 'pengembangan' ? 'Tagihan Pengembangan' : 'Tagihan SPP'}
+                                </th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">Sudah Dibayar</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-right">Sisa Tunggakan</th>
+                                <th className="border border-slate-700 px-2.5 py-2 text-center">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {classStudents.map((st, sIdx) => {
+                                const billLines = getStudentBillItemLines(st, scope);
+                                return (
+                                  <tr key={st.studentId} className="even:bg-slate-50 align-top">
+                                    <td className="border border-slate-300 px-2.5 py-2 text-center font-mono">{sIdx + 1}</td>
+                                    <td className="border border-slate-300 px-2.5 py-2 font-mono whitespace-nowrap">
+                                      {st.nisn} / {st.nis}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 font-medium text-slate-900">
+                                      {st.fullName}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-[11px] text-slate-700">
+                                      {billLines.length === 0 ? (
+                                        <span className="text-slate-400 italic">Belum ada tagihan</span>
+                                      ) : (
+                                        <ul className="space-y-0.5">
+                                          {billLines.map((line, li) => (
+                                            <li key={li}>• {line}</li>
+                                          ))}
+                                        </ul>
+                                      )}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                                      {formatRupiah(st.grandBillTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-800 whitespace-nowrap">
+                                      {formatRupiah(st.grandPaidTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-800 font-semibold whitespace-nowrap">
+                                      {formatRupiah(st.grandRemainingTotal)}
+                                    </td>
+                                    <td className="border border-slate-300 px-2.5 py-2 text-center whitespace-nowrap">
+                                      {renderStatusBadge(st.overallStatus)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              <tr className="bg-slate-100 font-bold">
+                                <td colSpan={4} className="border border-slate-300 px-2.5 py-2">
+                                  SUBTOTAL KELAS {classInfo.className} ({classInfo.studentCount} Siswa)
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandBillTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandPaidTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums text-rose-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandRemainingTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2.5 py-2 text-center text-[11px] text-slate-600">
+                                  {classInfo.lunasCount}/{classInfo.studentCount} Lunas
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        ) : (
+                          <table className="w-full text-xs border-collapse border border-slate-300">
+                            <thead className="bg-slate-900 text-white">
+                              <tr>
+                                <th className="border border-slate-700 px-2 py-2 text-center w-10">No</th>
+                                <th className="border border-slate-700 px-2 py-2 text-left">NISN / NIS</th>
+                                <th className="border border-slate-700 px-2 py-2 text-left">Nama Siswa</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">PPDB Net</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">Beasiswa</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">SPP</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">Pengembangan</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">Total Tagihan</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">Sudah Dibayar</th>
+                                <th className="border border-slate-700 px-2 py-2 text-right">Sisa Tunggakan</th>
+                                <th className="border border-slate-700 px-2 py-2 text-center">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {classStudents.map((st, sIdx) => (
+                                <tr key={st.studentId} className="even:bg-slate-50">
+                                  <td className="border border-slate-300 px-2 py-2 text-center font-mono">{sIdx + 1}</td>
+                                  <td className="border border-slate-300 px-2 py-2 font-mono whitespace-nowrap">
+                                    {st.nisn} / {st.nis}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 font-medium text-slate-900">
+                                    {st.fullName}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                    {formatRupiah(st.ppdbNetTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                                    {formatRupiah(st.ppdbScholarshipTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                    {formatRupiah(st.sppTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                    {formatRupiah(st.pengembanganTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                                    {formatRupiah(st.grandBillTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums text-emerald-800 whitespace-nowrap">
+                                    {formatRupiah(st.grandPaidTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums text-rose-800 font-semibold whitespace-nowrap">
+                                    {formatRupiah(st.grandRemainingTotal)}
+                                  </td>
+                                  <td className="border border-slate-300 px-2 py-2 text-center whitespace-nowrap">
+                                    {renderStatusBadge(st.overallStatus)}
+                                  </td>
+                                </tr>
+                              ))}
+                              <tr className="bg-slate-100 font-bold">
+                                <td colSpan={3} className="border border-slate-300 px-2 py-2">
+                                  SUBTOTAL KELAS {classInfo.className} ({classInfo.studentCount} Siswa)
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatRupiah(classInfo.ppdbNetTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums text-amber-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.ppdbScholarshipTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatRupiah(classInfo.sppTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatRupiah(classInfo.pengembanganTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandBillTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandPaidTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-right font-mono tabular-nums text-rose-900 whitespace-nowrap">
+                                  {formatRupiah(classInfo.grandRemainingTotal)}
+                                </td>
+                                <td className="border border-slate-300 px-2 py-2 text-center text-[11px] text-slate-600">
+                                  {classInfo.lunasCount}/{classInfo.studentCount} Lunas
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    </section>
+                  ))}
+
+                  {/* GRAND TOTAL KESELURUHAN */}
+                  <div className="overflow-x-auto">
+                    {scope === 'ppdb' ? (
+                      <table className="w-full text-xs border-collapse border border-slate-400">
+                        <tbody>
+                          <tr className="bg-slate-200 font-bold text-slate-900">
+                            <td className="border border-slate-400 px-3 py-2.5">
+                              TOTAL KESELURUHAN ({data.report.totals.studentCount} Siswa · {classGroups.length} Kelas)
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              Beasiswa: {formatRupiah(data.report.totals.ppdbScholarshipTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              Tagihan Netto: {formatRupiah(data.report.totals.ppdbNetTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                              Dibayar: {formatRupiah(data.report.totals.grandPaidTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums text-rose-900 whitespace-nowrap">
+                              Tunggakan: {formatRupiah(data.report.totals.grandRemainingTotal)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    ) : scope === 'spp_1' || scope === 'spp_2' || scope === 'pengembangan' ? (
+                      <table className="w-full text-xs border-collapse border border-slate-400">
+                        <tbody>
+                          <tr className="bg-slate-200 font-bold text-slate-900">
+                            <td className="border border-slate-400 px-3 py-2.5">
+                              TOTAL KESELURUHAN ({data.report.totals.studentCount} Siswa · {classGroups.length} Kelas)
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              Total Tagihan: {formatRupiah(data.report.totals.grandBillTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                              Dibayar: {formatRupiah(data.report.totals.grandPaidTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-3 py-2.5 text-right font-mono tabular-nums text-rose-900 whitespace-nowrap">
+                              Tunggakan: {formatRupiah(data.report.totals.grandRemainingTotal)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="w-full text-xs border-collapse border border-slate-400">
+                        <tbody>
+                          <tr className="bg-slate-200 font-bold text-slate-900">
+                            <td className="border border-slate-400 px-2.5 py-2.5">
+                              TOTAL KESELURUHAN ({data.report.totals.studentCount} Siswa · {classGroups.length} Kelas)
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              PPDB: {formatRupiah(data.report.totals.ppdbNetTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums text-amber-900 whitespace-nowrap">
+                              Beasiswa: {formatRupiah(data.report.totals.ppdbScholarshipTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              SPP: {formatRupiah(data.report.totals.sppTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              Pengembangan: {formatRupiah(data.report.totals.pengembanganTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              Tagihan: {formatRupiah(data.report.totals.grandBillTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                              Dibayar: {formatRupiah(data.report.totals.grandPaidTotal)}
+                            </td>
+                            <td className="border border-slate-400 px-2.5 py-2.5 text-right font-mono tabular-nums text-rose-900 whitespace-nowrap">
+                              Tunggakan: {formatRupiah(data.report.totals.grandRemainingTotal)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {renderSignatures(data.schoolProfile)}
+            </div>
+          );
+        })()
       ) : (
         /* MODE PER SISWA: SETIAP SATU SISWA MEMILIKI KOP SURAT + RINCIAN + TTD KEPSEK & BENDAHARA */
         <div className="space-y-6">
