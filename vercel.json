@@ -3,15 +3,15 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.mjs": {
       "maxDuration": 30,
-      "includeFiles": "public/assets/logo-sekolah.png"
+      "includeFiles": "{public/assets/logo-sekolah.png,node_modules/better-sqlite3/**,node_modules/pdfkit/js/data/**}"
     }
   },
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index.ts"
+      "destination": "/api/index.mjs"
     },
     {
       "source": "/(.*)",

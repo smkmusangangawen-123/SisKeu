@@ -42,7 +42,7 @@ Sistem informasi manajemen keuangan dan tagihan siswa terpadu multi-kampus (**SM
 
 ## Deploy ke Vercel
 
-Aplikasi ini sudah dilengkapi Serverless Function `/api/index.ts` dan konfigurasi `/vercel.json` agar rute `/api/*` berjalan penuh di Vercel:
+Aplikasi ini sudah dilengkapi Serverless Function `/api/index.mjs` (dibangun otomatis oleh `npm run build`) dan konfigurasi `/vercel.json` agar rute `/api/*` berjalan penuh di Vercel:
 
 1. Push seluruh kode terbaru ke repository GitHub Anda.
 2. Buka dashboard **Vercel**, pilih **Add New... -> Project**, lalu import repository tersebut.

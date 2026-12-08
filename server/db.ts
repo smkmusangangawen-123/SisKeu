@@ -290,6 +290,31 @@ function createDirectSqliteExecutor(sqlite: BetterSqliteDatabase.Database): DbEx
 let cachedClientPromise: Promise<DatabaseClient> | null = null;
 const localMutex = createAsyncMutex();
 
+function createLibsqlDatabaseClient(client: LibsqlClient): DatabaseClient {
+  const base = wrapLibsqlTarget(client);
+  return {
+    ...base,
+    async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+      const tx = await client.transaction('write');
+      const txExec = wrapLibsqlTarget(tx);
+      try {
+        const result = await fn(txExec);
+        await tx.commit();
+        return result;
+      } catch (err) {
+        try {
+          await tx.rollback();
+        } catch {
+          // ignore rollback failure if already closed
+        }
+        throw err;
+      } finally {
+        tx.close();
+      }
+    },
+  };
+}
+
 async function getDatabaseClient(): Promise<DatabaseClient> {
   if (!cachedClientPromise) {
     cachedClientPromise = (async () => {
@@ -301,28 +326,7 @@ async function getDatabaseClient(): Promise<DatabaseClient> {
           url: cfg.tursoUrl,
           authToken: cfg.tursoAuthToken,
         });
-        const base = wrapLibsqlTarget(client);
-        return {
-          ...base,
-          async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
-            const tx = await client.transaction('write');
-            const txExec = wrapLibsqlTarget(tx);
-            try {
-              const result = await fn(txExec);
-              await tx.commit();
-              return result;
-            } catch (err) {
-              try {
-                await tx.rollback();
-              } catch {
-                // ignore rollback failure if already closed
-              }
-              throw err;
-            } finally {
-              tx.close();
-            }
-          },
-        };
+        return createLibsqlDatabaseClient(client);
       }
 
       // Local or Vercel /tmp SQLite fallback
@@ -331,43 +335,53 @@ async function getDatabaseClient(): Promise<DatabaseClient> {
       if (!fs.existsSync(dbDir)) {
         fs.mkdirSync(dbDir, { recursive: true });
       }
-      const { default: Database } = await import('better-sqlite3');
-      const sqlite = new Database(dbFile);
-      sqlite.pragma('journal_mode = WAL');
-      sqlite.pragma('foreign_keys = ON');
-      const direct = createDirectSqliteExecutor(sqlite);
 
-      return {
-        async get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T | undefined> {
-          return localMutex(() => direct.get<T>(sql, ...params));
-        },
-        async all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T[]> {
-          return localMutex(() => direct.all<T>(sql, ...params));
-        },
-        async run(sql: string, ...params: unknown[]): Promise<RunResult> {
-          return localMutex(() => direct.run(sql, ...params));
-        },
-        async exec(sql: string): Promise<void> {
-          return localMutex(() => direct.exec(sql));
-        },
-        async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
-          return localMutex(async () => {
-            sqlite.exec('BEGIN IMMEDIATE');
-            try {
-              const result = await fn(direct);
-              sqlite.exec('COMMIT');
-              return result;
-            } catch (err) {
+      try {
+        const { default: Database } = await import('better-sqlite3');
+        const sqlite = new Database(dbFile);
+        sqlite.pragma('journal_mode = WAL');
+        sqlite.pragma('foreign_keys = ON');
+        const direct = createDirectSqliteExecutor(sqlite);
+
+        return {
+          async get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T | undefined> {
+            return localMutex(() => direct.get<T>(sql, ...params));
+          },
+          async all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T[]> {
+            return localMutex(() => direct.all<T>(sql, ...params));
+          },
+          async run(sql: string, ...params: unknown[]): Promise<RunResult> {
+            return localMutex(() => direct.run(sql, ...params));
+          },
+          async exec(sql: string): Promise<void> {
+            return localMutex(() => direct.exec(sql));
+          },
+          async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+            return localMutex(async () => {
+              sqlite.exec('BEGIN IMMEDIATE');
               try {
-                sqlite.exec('ROLLBACK');
-              } catch {
-                // ignore
+                const result = await fn(direct);
+                sqlite.exec('COMMIT');
+                return result;
+              } catch (err) {
+                try {
+                  sqlite.exec('ROLLBACK');
+                } catch {
+                  // ignore
+                }
+                throw err;
               }
-              throw err;
-            }
-          });
-        },
-      };
+            });
+          },
+        };
+      } catch (sqliteErr) {
+        console.warn('better-sqlite3 unavailable, falling back to @libsql/client file driver:', sqliteErr);
+        const { createClient } = await import('@libsql/client');
+        const client = createClient({ url: `file:${dbFile}` });
+        const wrapper = createLibsqlDatabaseClient(client);
+        await wrapper.exec('PRAGMA foreign_keys = ON');
+        return wrapper;
+      }
     })().catch((err) => {
       cachedClientPromise = null;
       throw err;
