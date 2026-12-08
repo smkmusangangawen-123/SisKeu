@@ -3300,11 +3300,7 @@ function drawPdfSignatures(doc, school, signer, treasurerLabel, startY, margin) 
   const leftX = margin + 12;
   const rightX = doc.page.width - margin - 185;
   doc.font("Helvetica").fontSize(9).fillColor("#0F172A").text("Mengetahui,", leftX, startY).text("Kepala Sekolah", leftX, startY + 13);
-  doc.text(`${school.city}, ${formatDateIndonesian()}`, rightX, startY).text(
-    signer.role === "super_admin" ? treasurerLabel : `${treasurerLabel} (${signer.name})`,
-    rightX,
-    startY + 13
-  );
+  doc.text(`${school.city}, ${formatDateIndonesian()}`, rightX, startY).text(treasurerLabel, rightX, startY + 13);
   const hmSigBuf = decodeDataUriBuffer(school.headmasterSignatureData);
   const stampBuf = decodeDataUriBuffer(school.stampData);
   const trSigBuf = decodeDataUriBuffer(school.treasurerSignatureData);
@@ -3738,7 +3734,7 @@ function buildDocxSignatureTable(school, signer, treasurerTitle, hmSigBuf, trSig
               new Paragraph({
                 children: [
                   new TextRun({
-                    text: signer.role === "super_admin" ? treasurerTitle : `${treasurerTitle} (${signer.name})`,
+                    text: treasurerTitle,
                     size: 18
                   })
                 ]

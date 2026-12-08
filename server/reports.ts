@@ -690,11 +690,7 @@ function drawPdfSignatures(
 
   doc
     .text(`${school.city}, ${formatDateIndonesian()}`, rightX, startY)
-    .text(
-      signer.role === 'super_admin' ? treasurerLabel : `${treasurerLabel} (${signer.name})`,
-      rightX,
-      startY + 13
-    );
+    .text(treasurerLabel, rightX, startY + 13);
 
   const hmSigBuf = decodeDataUriBuffer(school.headmasterSignatureData);
   const stampBuf = decodeDataUriBuffer(school.stampData);
@@ -1199,7 +1195,7 @@ function buildDocxSignatureTable(
               new Paragraph({
                 children: [
                   new TextRun({
-                    text: signer.role === 'super_admin' ? treasurerTitle : `${treasurerTitle} (${signer.name})`,
+                    text: treasurerTitle,
                     size: 18,
                   }),
                 ],

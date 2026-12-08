@@ -224,11 +224,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     <SignatureBlockPreview
       profile={profile}
       dateCityLine={`${profile.city}, ${todayFormatted}`}
-      treasurerTitle={
-        user.role === 'super_admin'
-          ? scopeInfo.treasurerTitle
-          : `${scopeInfo.treasurerTitle} (${user.name})`
-      }
+      treasurerTitle={scopeInfo.treasurerTitle}
       treasurerName={user.role === 'super_admin' ? profile.mainTreasurerName : user.name}
       treasurerNip={user.role === 'super_admin' ? profile.mainTreasurerNip : user.nipNiy}
     />
