@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS user_permissions (
 CREATE TABLE IF NOT EXISTS school_profile (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   school_name TEXT NOT NULL,
-  foundation_name TEXT NOT NULL DEFAULT 'YAYASAN PENDIDIKAN NUSANTARA',
+  foundation_name TEXT NOT NULL DEFAULT '',
   npsn TEXT NOT NULL,
   address TEXT NOT NULL,
   phone TEXT NOT NULL,
@@ -551,29 +551,38 @@ export async function initDatabase(): Promise<void> {
     if (!hadExpensesTable) {
       await db.transaction((tx) => seedSampleExpenses(tx));
     }
-    const currentSchool = await db.get<{ school_name?: string }>(
-      'SELECT school_name FROM school_profile WHERE id = 1'
-    );
-    if (currentSchool?.school_name === 'SMK NUSANTARA TERPADU') {
-      const newLogo = loadDefaultCrestDataUri();
+    const currentSchool = await db.get<{
+      school_name?: string;
+      npsn?: string;
+      email?: string;
+      headmaster_name?: string;
+    }>('SELECT school_name, npsn, email, headmaster_name FROM school_profile WHERE id = 1');
+    const isLegacySeed =
+      currentSchool?.school_name === 'SMK NUSANTARA TERPADU' ||
+      (currentSchool?.school_name === 'SMK Muhammadiyah Ngawen' &&
+        (currentSchool?.npsn === '20407128' ||
+          currentSchool?.email === 'keuangan@smkmuhngawen.sch.id' ||
+          currentSchool?.headmaster_name === 'Drs. H. Ahmad Hidayat, M.Pd.'));
+    if (isLegacySeed) {
+      const existingLogo = loadDefaultCrestDataUri();
       await db.run(
         `UPDATE school_profile
-         SET school_name = ?,
-             foundation_name = ?,
-             address = ?,
-             email = ?,
-             website = ?,
-             city = ?,
-             logo_data = COALESCE(?, logo_data),
+         SET school_name = '',
+             foundation_name = '',
+             npsn = '',
+             address = '',
+             phone = '',
+             email = '',
+             website = '',
+             city = '',
+             headmaster_name = '',
+             headmaster_nip = '',
+             main_treasurer_name = '',
+             main_treasurer_nip = '',
+             logo_data = COALESCE(logo_data, ?),
              updated_at = datetime('now')
          WHERE id = 1`,
-        'SMK Muhammadiyah Ngawen',
-        'MAJLIS DIKDASMEN PIMPINAN CABANG MUHAMMADIYAH NGAWEN',
-        'Jl. Raya Ngawen No. 45 (Kampus 1) & Jl. Merdeka Timur No. 12 (Kampus 2), Blora',
-        'keuangan@smkmuhngawen.sch.id',
-        'https://smkmuhngawen.sch.id',
-        'Blora',
-        newLogo
+        existingLogo
       );
     }
     return;
@@ -586,19 +595,7 @@ export async function initDatabase(): Promise<void> {
       `INSERT INTO school_profile (
          id, school_name, foundation_name, npsn, address, phone, email, website, city,
          headmaster_name, headmaster_nip, main_treasurer_name, main_treasurer_nip, logo_data
-       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      'SMK Muhammadiyah Ngawen',
-      'MAJLIS DIKDASMEN PIMPINAN CABANG MUHAMMADIYAH NGAWEN',
-      '20407128',
-      'Jl. Raya Ngawen No. 45 (Kampus 1) & Jl. Merdeka Timur No. 12 (Kampus 2), Blora',
-      '(0296) 548291',
-      'keuangan@smkmuhngawen.sch.id',
-      'https://smkmuhngawen.sch.id',
-      'Blora',
-      'Drs. H. Ahmad Hidayat, M.Pd.',
-      'NIP. 19680412 199403 1 008',
-      'Sri Wahyuni, S.E., Ak.',
-      'NIY. 20120701 014',
+       ) VALUES (1, '', '', '', '', '', '', '', '', '', '', '', '', ?)`,
       defaultLogo
     );
 

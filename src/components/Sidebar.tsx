@@ -148,7 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {logoData ? (
               <img
                 src={logoData}
-                alt={`Logo ${schoolName}`}
+                alt={schoolName ? `Logo ${schoolName}` : 'Logo Sekolah'}
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-full object-contain shrink-0 bg-slate-900/60 border border-cyan-400/25 p-0.5"
               />
@@ -157,7 +157,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <FileSpreadsheet className="w-4 h-4 text-white" />
               </div>
             )}
-            <span className="truncate">{schoolName || 'SMK Muhammadiyah Ngawen'}</span>
+            <span className="truncate">{schoolName || 'SIAKAD Keuangan'}</span>
           </div>
           <p className="text-xs text-slate-300 mt-1.5 truncate">{ROLE_LABELS[user.role]}</p>
         </div>

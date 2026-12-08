@@ -189,41 +189,59 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     ? classes.filter((c) => String(c.campus) === campus)
     : classes;
 
-  const renderKopSurat = (profile: SchoolProfile) => (
-    <div className="flex items-center gap-5 pb-4 border-b-4 border-double border-slate-900">
-      {profile.logoData ? (
-        <img
-          src={profile.logoData}
-          alt="Logo Sekolah"
-          referrerPolicy="no-referrer"
-          className="w-20 h-20 object-contain shrink-0"
-        />
-      ) : (
-        <div className="w-20 h-20 bg-slate-100 border border-slate-300 rounded flex items-center justify-center shrink-0">
-          <Building2 className="w-8 h-8 text-slate-500" />
+  const renderKopSurat = (profile: SchoolProfile) => {
+    const contactLine1 = [
+      profile.address?.trim(),
+      profile.npsn?.trim() ? `NPSN: ${profile.npsn.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const contactLine2 = [
+      profile.phone?.trim() ? `Telp: ${profile.phone.trim()}` : '',
+      profile.email?.trim() ? `Email: ${profile.email.trim()}` : '',
+      profile.website?.trim(),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <div className="flex items-center gap-5 pb-4 border-b-4 border-double border-slate-900">
+        {profile.logoData ? (
+          <img
+            src={profile.logoData}
+            alt="Logo Sekolah"
+            referrerPolicy="no-referrer"
+            className="w-20 h-20 object-contain shrink-0"
+          />
+        ) : (
+          <div className="w-20 h-20 bg-slate-100 border border-slate-300 rounded flex items-center justify-center shrink-0">
+            <Building2 className="w-8 h-8 text-slate-500" />
+          </div>
+        )}
+        <div className="flex-1 text-center">
+          {profile.foundationName?.trim() && (
+            <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+              {profile.foundationName}
+            </p>
+          )}
+          {profile.schoolName?.trim() && (
+            <h3 className="text-xl font-bold text-slate-900 tracking-tight uppercase">
+              {profile.schoolName}
+            </h3>
+          )}
+          {contactLine1 && <p className="text-xs text-slate-600 mt-0.5">{contactLine1}</p>}
+          {contactLine2 && <p className="text-xs text-slate-600">{contactLine2}</p>}
         </div>
-      )}
-      <div className="flex-1 text-center">
-        <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-          {profile.foundationName}
-        </p>
-        <h3 className="text-xl font-bold text-slate-900 tracking-tight uppercase">
-          {profile.schoolName}
-        </h3>
-        <p className="text-xs text-slate-600 mt-0.5">
-          {profile.address} · NPSN: {profile.npsn}
-        </p>
-        <p className="text-xs text-slate-600">
-          Telp: {profile.phone} · Email: {profile.email} · {profile.website}
-        </p>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderSignatures = (profile: SchoolProfile) => (
     <SignatureBlockPreview
       profile={profile}
-      dateCityLine={`${profile.city}, ${todayFormatted}`}
+      dateCityLine={
+        profile.city?.trim() ? `${profile.city.trim()}, ${todayFormatted}` : todayFormatted
+      }
       treasurerTitle={scopeInfo.treasurerTitle}
       treasurerName={user.role === 'super_admin' ? profile.mainTreasurerName : user.name}
       treasurerNip={user.role === 'super_admin' ? profile.mainTreasurerNip : user.nipNiy}

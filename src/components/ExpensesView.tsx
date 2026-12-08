@@ -284,35 +284,51 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({ user }) => {
         } ${filterYear || ''}`.trim()
       : 'Semua Periode';
 
-  const renderKopSurat = (profile: SchoolProfile) => (
-    <div className="flex items-center gap-4 pb-4 border-b-2 border-slate-900">
-      <div className="w-14 h-14 rounded-full bg-slate-100 border border-slate-300 flex items-center justify-center shrink-0 overflow-hidden">
-        {profile.logoData ? (
-          <img
-            src={profile.logoData}
-            alt="Logo Sekolah"
-            className="w-full h-full object-contain p-1"
-          />
-        ) : (
-          <Building2 className="w-7 h-7 text-slate-700" />
-        )}
+  const renderKopSurat = (profile: SchoolProfile) => {
+    const contactLine1 = [
+      profile.address?.trim(),
+      profile.npsn?.trim() ? `NPSN: ${profile.npsn.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const contactLine2 = [
+      profile.phone?.trim() ? `Telp: ${profile.phone.trim()}` : '',
+      profile.email?.trim() ? `Email: ${profile.email.trim()}` : '',
+      profile.website?.trim(),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <div className="flex items-center gap-4 pb-4 border-b-2 border-slate-900">
+        <div className="w-14 h-14 rounded-full bg-slate-100 border border-slate-300 flex items-center justify-center shrink-0 overflow-hidden">
+          {profile.logoData ? (
+            <img
+              src={profile.logoData}
+              alt="Logo Sekolah"
+              className="w-full h-full object-contain p-1"
+            />
+          ) : (
+            <Building2 className="w-7 h-7 text-slate-700" />
+          )}
+        </div>
+        <div className="flex-1 text-center">
+          {profile.foundationName?.trim() && (
+            <p className="text-[11px] font-bold tracking-wider uppercase text-slate-600">
+              {profile.foundationName}
+            </p>
+          )}
+          {profile.schoolName?.trim() && (
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 uppercase tracking-tight">
+              {profile.schoolName}
+            </h3>
+          )}
+          {contactLine1 && <p className="text-xs text-slate-600 mt-0.5">{contactLine1}</p>}
+          {contactLine2 && <p className="text-xs text-slate-600">{contactLine2}</p>}
+        </div>
       </div>
-      <div className="flex-1 text-center">
-        <p className="text-[11px] font-bold tracking-wider uppercase text-slate-600">
-          {profile.foundationName}
-        </p>
-        <h3 className="text-base sm:text-lg font-bold text-slate-900 uppercase tracking-tight">
-          {profile.schoolName}
-        </h3>
-        <p className="text-xs text-slate-600 mt-0.5">
-          {profile.address} · NPSN: {profile.npsn}
-        </p>
-        <p className="text-xs text-slate-600">
-          Telp: {profile.phone} · Email: {profile.email} · {profile.website}
-        </p>
-      </div>
-    </div>
-  );
+    );
+  };
 
   const renderSignatureValidation = (
     profile: SchoolProfile,
@@ -326,7 +342,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({ user }) => {
       profile={profile}
       headmasterIntro="Mengetahui & Menyetujui,"
       headmasterTitle="Kepala Sekolah (KS)"
-      dateCityLine={`${profile.city}, ${dateStr}`}
+      dateCityLine={profile.city?.trim() ? `${profile.city.trim()}, ${dateStr}` : dateStr}
       treasurerTitle={treasurerTitle}
       treasurerName={treasurerName}
       treasurerNip={treasurerNip}

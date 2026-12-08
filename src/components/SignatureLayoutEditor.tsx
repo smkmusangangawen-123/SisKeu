@@ -450,10 +450,12 @@ export const SignatureLayoutEditor: React.FC<SignatureLayoutEditorProps> = ({
           <div className="bg-white rounded-xl p-5 border border-slate-200 overflow-x-auto">
             <SignatureBlockPreview
               profile={school}
-              dateCityLine={`${school.city || 'Blora'}, ${todayPreview}`}
+              dateCityLine={
+                school.city?.trim() ? `${school.city.trim()}, ${todayPreview}` : todayPreview
+              }
               treasurerTitle="Bendahara Utama"
-              treasurerName={school.mainTreasurerName || 'Bendahara'}
-              treasurerNip={school.mainTreasurerNip || '-'}
+              treasurerName={school.mainTreasurerName}
+              treasurerNip={school.mainTreasurerNip}
               onDragOffsetDelta={handleDragDelta}
             />
           </div>

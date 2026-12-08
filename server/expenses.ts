@@ -277,36 +277,44 @@ function drawPdfKopSurat(
     }
   }
 
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(9.5)
-    .fillColor('#334155')
-    .text(school.foundationName.toUpperCase(), margin + 56, topY + 2, {
-      align: 'center',
-      width: pageWidth - 56,
-    });
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(14)
-    .fillColor('#0F172A')
-    .text(school.schoolName.toUpperCase(), margin + 56, topY + 15, {
-      align: 'center',
-      width: pageWidth - 56,
-    });
-  doc
-    .font('Helvetica')
-    .fontSize(8)
-    .fillColor('#475569')
-    .text(
-      `${school.address} | NPSN: ${school.npsn} | Telp: ${school.phone}`,
-      margin + 56,
-      topY + 33,
-      { align: 'center', width: pageWidth - 56 }
-    )
-    .text(`${school.email} | ${school.website}`, margin + 56, topY + 44, {
-      align: 'center',
-      width: pageWidth - 56,
-    });
+  const kopLine1 = [
+    school.address?.trim(),
+    school.npsn?.trim() ? `NPSN: ${school.npsn.trim()}` : '',
+    school.phone?.trim() ? `Telp: ${school.phone.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const kopLine2 = [school.email?.trim(), school.website?.trim()].filter(Boolean).join(' | ');
+
+  if (school.foundationName?.trim()) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9.5)
+      .fillColor('#334155')
+      .text(school.foundationName.trim().toUpperCase(), margin + 56, topY + 2, {
+        align: 'center',
+        width: pageWidth - 56,
+      });
+  }
+  if (school.schoolName?.trim()) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(14)
+      .fillColor('#0F172A')
+      .text(school.schoolName.trim().toUpperCase(), margin + 56, topY + 15, {
+        align: 'center',
+        width: pageWidth - 56,
+      });
+  }
+  if (kopLine1 || kopLine2) {
+    doc.font('Helvetica').fontSize(8).fillColor('#475569');
+    if (kopLine1) {
+      doc.text(kopLine1, margin + 56, topY + 33, { align: 'center', width: pageWidth - 56 });
+    }
+    if (kopLine2) {
+      doc.text(kopLine2, margin + 56, topY + 44, { align: 'center', width: pageWidth - 56 });
+    }
+  }
 
   const lineY = topY + 58;
   doc
@@ -382,7 +390,7 @@ function drawExpenseValidationSignatures(
     .font('Helvetica')
     .fontSize(8.5)
     .fillColor('#334155')
-    .text(treasurerNip || '-', rightX, nameY + 13);
+    .text(treasurerNip || (treasurerName ? '-' : ''), rightX, nameY + 13);
 
   // Draw stamp and signatures AFTER text so they sit above the text layer like a real document
   if (stampBuf && geo.stamp) {
@@ -556,7 +564,9 @@ export async function generateExpenseReceiptPdfBuffer(
         ? expense.recordedByNip
         : school.mainTreasurerNip,
       expense.recordedBySignatureData,
-      `${school.city}, ${formatDateIndonesian(expense.expenseDate)}`,
+      school.city?.trim()
+        ? `${school.city.trim()}, ${formatDateIndonesian(expense.expenseDate)}`
+        : formatDateIndonesian(expense.expenseDate),
       y,
       margin
     );
@@ -589,7 +599,7 @@ export function generateExpenseRecapExcelBuffer(
 
   // Sheet 1: Rekap Ringkasan
   const summaryRows: unknown[][] = [
-    [school.schoolName.toUpperCase()],
+    ...(school.schoolName?.trim() ? [[school.schoolName.trim().toUpperCase()]] : []),
     [titleLabel],
     [`Periode / Filter: ${periodLabel}`],
     [`Dicetak: ${formatDateIndonesian()}`],
@@ -808,7 +818,9 @@ export async function generateExpenseRecapPdfBuffer(
       isAdmin ? school.mainTreasurerName : signer.name,
       isAdmin ? school.mainTreasurerNip : signer.nipNiy,
       isAdmin ? null : signerSigRow?.signature_data ?? null,
-      `${school.city}, ${formatDateIndonesian()}`,
+      school.city?.trim()
+        ? `${school.city.trim()}, ${formatDateIndonesian()}`
+        : formatDateIndonesian(),
       y,
       margin
     );

@@ -525,11 +525,19 @@ export function generateReportExcelBuffer(
   const meta = getScopeMeta(report.scope);
   const title = mode === 'class' ? meta.classTitle : meta.studentTitle;
 
+  const contactExcel = [
+    school.address?.trim(),
+    school.phone?.trim() ? `Telp: ${school.phone.trim()}` : '',
+    school.email?.trim() ? `Email: ${school.email.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const headerRows: unknown[][] = [
-    [school.foundationName],
-    [school.schoolName],
-    [`${school.address} | Telp: ${school.phone} | Email: ${school.email}`],
-    [],
+    ...(school.foundationName?.trim() ? [[school.foundationName.trim()]] : []),
+    ...(school.schoolName?.trim() ? [[school.schoolName.trim()]] : []),
+    ...(contactExcel ? [[contactExcel]] : []),
+    ...(school.foundationName?.trim() || school.schoolName?.trim() || contactExcel ? [[]] : []),
     [title],
     [`Tanggal Cetak: ${formatDateIndonesian()}`],
     [],
@@ -632,36 +640,44 @@ function drawPdfKopSurat(
     }
   }
 
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(9.5)
-    .fillColor('#334155')
-    .text(school.foundationName.toUpperCase(), margin + 56, topY + 2, {
-      align: 'center',
-      width: pageWidth - 56,
-    });
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(14)
-    .fillColor('#0F172A')
-    .text(school.schoolName.toUpperCase(), margin + 56, topY + 15, {
-      align: 'center',
-      width: pageWidth - 56,
-    });
-  doc
-    .font('Helvetica')
-    .fontSize(8)
-    .fillColor('#475569')
-    .text(
-      `${school.address} | NPSN: ${school.npsn} | Telp: ${school.phone}`,
-      margin + 56,
-      topY + 33,
-      { align: 'center', width: pageWidth - 56 }
-    )
-    .text(`${school.email} | ${school.website}`, margin + 56, topY + 44, {
-      align: 'center',
-      width: pageWidth - 56,
-    });
+  const kopLine1 = [
+    school.address?.trim(),
+    school.npsn?.trim() ? `NPSN: ${school.npsn.trim()}` : '',
+    school.phone?.trim() ? `Telp: ${school.phone.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const kopLine2 = [school.email?.trim(), school.website?.trim()].filter(Boolean).join(' | ');
+
+  if (school.foundationName?.trim()) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9.5)
+      .fillColor('#334155')
+      .text(school.foundationName.trim().toUpperCase(), margin + 56, topY + 2, {
+        align: 'center',
+        width: pageWidth - 56,
+      });
+  }
+  if (school.schoolName?.trim()) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(14)
+      .fillColor('#0F172A')
+      .text(school.schoolName.trim().toUpperCase(), margin + 56, topY + 15, {
+        align: 'center',
+        width: pageWidth - 56,
+      });
+  }
+  if (kopLine1 || kopLine2) {
+    doc.font('Helvetica').fontSize(8).fillColor('#475569');
+    if (kopLine1) {
+      doc.text(kopLine1, margin + 56, topY + 33, { align: 'center', width: pageWidth - 56 });
+    }
+    if (kopLine2) {
+      doc.text(kopLine2, margin + 56, topY + 44, { align: 'center', width: pageWidth - 56 });
+    }
+  }
 
   const lineY = topY + 58;
   doc.moveTo(margin, lineY).lineTo(doc.page.width - margin, lineY).lineWidth(2).strokeColor('#0F172A').stroke();
@@ -688,8 +704,12 @@ function drawPdfSignatures(
     .text('Mengetahui,', leftX, startY)
     .text('Kepala Sekolah', leftX, startY + 13);
 
+  const dateLine = school.city?.trim()
+    ? `${school.city.trim()}, ${formatDateIndonesian()}`
+    : formatDateIndonesian();
+
   doc
-    .text(`${school.city}, ${formatDateIndonesian()}`, rightX, startY)
+    .text(dateLine, rightX, startY)
     .text(treasurerLabel, rightX, startY + 13);
 
   const hmSigBuf = decodeDataUriBuffer(school.headmasterSignatureData);
@@ -1087,25 +1107,68 @@ function buildDocxKopTable(school: SchoolProfile, logoBuf: Buffer | null): Table
         right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
         bottom: { style: BorderStyle.DOUBLE, size: 12, color: '0F172A' },
       },
-      children: [
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          children: [new TextRun({ text: school.foundationName.toUpperCase(), bold: true, size: 18, color: '334155' })],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          children: [new TextRun({ text: school.schoolName.toUpperCase(), bold: true, size: 26, color: '0F172A' })],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          children: [new TextRun({ text: `${school.address} | NPSN: ${school.npsn} | Telp: ${school.phone}`, size: 15, color: '475569' })],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { after: 100 },
-          children: [new TextRun({ text: `${school.email} | ${school.website}`, size: 15, color: '475569' })],
-        }),
-      ],
+      children: (() => {
+        const line1 = [
+          school.address?.trim(),
+          school.npsn?.trim() ? `NPSN: ${school.npsn.trim()}` : '',
+          school.phone?.trim() ? `Telp: ${school.phone.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
+        const line2 = [school.email?.trim(), school.website?.trim()].filter(Boolean).join(' | ');
+        const paras: Paragraph[] = [];
+        if (school.foundationName?.trim()) {
+          paras.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              children: [
+                new TextRun({
+                  text: school.foundationName.trim().toUpperCase(),
+                  bold: true,
+                  size: 18,
+                  color: '334155',
+                }),
+              ],
+            })
+          );
+        }
+        if (school.schoolName?.trim()) {
+          paras.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              children: [
+                new TextRun({
+                  text: school.schoolName.trim().toUpperCase(),
+                  bold: true,
+                  size: 26,
+                  color: '0F172A',
+                }),
+              ],
+            })
+          );
+        }
+        if (line1) {
+          paras.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              children: [new TextRun({ text: line1, size: 15, color: '475569' })],
+            })
+          );
+        }
+        if (line2) {
+          paras.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { after: 100 },
+              children: [new TextRun({ text: line2, size: 15, color: '475569' })],
+            })
+          );
+        }
+        if (paras.length === 0) {
+          paras.push(new Paragraph({ children: [new TextRun({ text: ' ', size: 18 })] }));
+        }
+        return paras;
+      })(),
     })
   );
 
@@ -1191,7 +1254,16 @@ function buildDocxSignatureTable(
             width: { size: 50, type: WidthType.PERCENTAGE },
             borders: noBorder,
             children: [
-              new Paragraph({ children: [new TextRun({ text: `${school.city}, ${formatDateIndonesian()}`, size: 18 })] }),
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: school.city?.trim()
+                      ? `${school.city.trim()}, ${formatDateIndonesian()}`
+                      : formatDateIndonesian(),
+                    size: 18,
+                  }),
+                ],
+              }),
               new Paragraph({
                 children: [
                   new TextRun({

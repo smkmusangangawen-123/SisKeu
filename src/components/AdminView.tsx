@@ -1709,7 +1709,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="text"
                 value={school.schoolName}
                 onChange={(e) => setSchool({ ...school, schoolName: e.target.value })}
-                required
+                placeholder="Belum diisi"
                 className={`w-full ${inputClass}`}
               />
             </div>
@@ -1802,7 +1802,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onUploadImage={handleFileToDataUri}
           />
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSchool({
+                  ...school,
+                  foundationName: '',
+                  schoolName: '',
+                  npsn: '',
+                  city: '',
+                  address: '',
+                  phone: '',
+                  email: '',
+                  website: '',
+                  headmasterName: '',
+                  headmasterNip: '',
+                  mainTreasurerName: '',
+                  mainTreasurerNip: '',
+                });
+                setNotice(
+                  'Semua kolom teks identitas dikosongkan (logo tetap dipertahankan). Klik "Simpan Pengaturan Kop & TTD" untuk menyimpan.'
+                );
+              }}
+              className="px-4 py-2.5 text-sm font-medium bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-slate-200 rounded-xl cursor-pointer"
+            >
+              Kosongkan Teks Identitas
+            </button>
             <button
               type="submit"
               className="btn-gradient px-5 py-2.5 text-sm font-semibold rounded-xl cursor-pointer"

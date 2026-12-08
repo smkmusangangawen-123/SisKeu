@@ -161,7 +161,7 @@ export default function App() {
 
       <Sidebar
         user={user}
-        schoolName={meta?.schoolProfile.schoolName || 'SMK Muhammadiyah Ngawen'}
+        schoolName={meta?.schoolProfile.schoolName || ''}
         logoData={meta?.schoolProfile.logoData || '/assets/logo-sekolah.png'}
         activeSection={activeSection}
         onSelect={(sec) => setActiveSection(sec)}

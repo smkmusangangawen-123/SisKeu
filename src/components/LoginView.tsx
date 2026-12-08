@@ -183,10 +183,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     }
   }
 
-  const displaySchoolName =
-    schoolHeader?.schoolName && schoolHeader.schoolName !== 'SMK NUSANTARA TERPADU'
-      ? schoolHeader.schoolName
-      : 'SMK Muhammadiyah Ngawen';
+  const displaySchoolName = schoolHeader?.schoolName?.trim() || '';
+  const loginLogoSrc = schoolHeader?.logoData || SCHOOL_LOGO_SRC;
 
   return (
     <div className={`lamp-scene ${isLampOn ? 'lamp-on' : ''}`}>
@@ -226,7 +224,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           <div className="lamp-base" />
         </section>
 
-        {/* Bagian Kanan: Form Login SMK Muhammadiyah Ngawen (Tersembunyi saat lampu mati) */}
+        {/* Bagian Kanan: Form Login (Tersembunyi saat lampu mati) */}
         <section
           id="loginCard"
           className="lamp-login-card"
@@ -236,8 +234,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             <div className="w-20 h-20 mx-auto mb-3 rounded-full flex items-center justify-center bg-slate-900/60 border border-cyan-400/25 p-1 shadow-[0_0_24px_rgba(34,211,238,0.22)]">
               {!imgFailed ? (
                 <img
-                  src={SCHOOL_LOGO_SRC}
-                  alt="Logo SMK Muhammadiyah Ngawen"
+                  src={loginLogoSrc}
+                  alt={displaySchoolName ? `Logo ${displaySchoolName}` : 'Logo Sekolah'}
                   referrerPolicy="no-referrer"
                   onError={() => setImgFailed(true)}
                   className="w-full h-full object-contain rounded-full"
@@ -247,7 +245,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               )}
             </div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-              {displaySchoolName}
+              {displaySchoolName || 'SIAKAD Keuangan Sekolah'}
             </h1>
             <p className="text-xs text-cyan-300/85 mt-1">
               Sistem Informasi Keuangan &amp; Tagihan Siswa

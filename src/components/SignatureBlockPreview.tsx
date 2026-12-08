@@ -176,7 +176,7 @@ export const SignatureBlockPreview: React.FC<SignatureBlockPreviewProps> = ({
           )}
         </div>
         <p className="font-bold underline relative z-0">{treasurerName}</p>
-        <p className="text-slate-600 relative z-0">{treasurerNip || '-'}</p>
+        <p className="text-slate-600 relative z-0">{treasurerNip || (treasurerName ? '-' : '')}</p>
       </div>
     </div>
   );
