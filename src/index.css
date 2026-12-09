@@ -6,6 +6,11 @@
 }
 
 @layer base {
+  html,
+  body {
+    overscroll-behavior-y: contain;
+  }
+
   body {
     font-family: var(--font-sans);
     color: #f1f5f9;
@@ -159,16 +164,25 @@
 }
 
 /* ==================== INTERACTIVE LAMP LOGIN SCENE ==================== */
+html:has(.lamp-scene),
+body:has(.lamp-scene) {
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
+}
+
 .lamp-scene {
   --bg-off: #050a0e;
   --bg-on: #0c1922;
   background-color: var(--bg-off);
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   display: flex;
   justify-content: center;
   align-items: center;
   overflow-x: hidden;
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
   transition: background-color 0.7s cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
   color: #f8fafc;
@@ -207,6 +221,9 @@
   align-items: center;
   justify-content: flex-end;
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  overscroll-behavior: none;
   z-index: 10;
 }
 
@@ -312,15 +329,16 @@
 .cord-wrapper {
   position: absolute;
   top: 98px;
-  right: 82px;
-  width: 56px;
-  height: 210px;
+  right: 62px;
+  width: 96px;
+  height: 225px;
   display: flex;
   flex-direction: column;
   align-items: center;
   cursor: grab;
   z-index: 15;
   touch-action: none;
+  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -367,7 +385,7 @@
 .cord-handle::after {
   content: '';
   position: absolute;
-  inset: -14px;
+  inset: -24px;
   border-radius: 50%;
 }
 
@@ -403,8 +421,8 @@
 
 .pull-hint {
   position: absolute;
-  top: 178px;
-  left: 216px;
+  top: 80px;
+  left: 74px;
   font-size: 11.5px;
   letter-spacing: 0.03em;
   color: #cbd5e1;
@@ -413,7 +431,6 @@
   padding: 4px 10px;
   border-radius: 999px;
   white-space: nowrap;
-  pointer-events: none;
   opacity: 1;
   transform: translateY(0);
   transition: opacity 0.4s ease, transform 0.4s ease;
@@ -421,6 +438,7 @@
 
 .lamp-scene.lamp-on .pull-hint {
   opacity: 0;
+  pointer-events: none;
   transform: translateY(-6px);
 }
 

@@ -57,6 +57,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     logoData: string | null;
   } | null>(null);
 
+  const lampContainerRef = useRef<HTMLElement | null>(null);
   const pullCordRef = useRef<HTMLDivElement | null>(null);
   const usernameInputRef = useRef<HTMLInputElement | null>(null);
   const dragStateRef = useRef({
@@ -73,6 +74,43 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         if (d) setSchoolHeader(d);
       })
       .catch(() => {});
+  }, []);
+
+  // Cegah fitur pull-to-refresh bawaan browser HP saat menarik tali lampu ke bawah
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverscroll = html.style.overscrollBehaviorY;
+    const prevBodyOverscroll = body.style.overscrollBehaviorY;
+    html.style.overscrollBehaviorY = 'none';
+    body.style.overscrollBehaviorY = 'none';
+
+    const lampEl = lampContainerRef.current;
+    const cordEl = pullCordRef.current;
+
+    const preventCordTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const preventWindowTouchMoveWhileDragging = (e: TouchEvent) => {
+      if (dragStateRef.current.isPointerDown && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    lampEl?.addEventListener('touchmove', preventCordTouchMove, { passive: false });
+    cordEl?.addEventListener('touchmove', preventCordTouchMove, { passive: false });
+    window.addEventListener('touchmove', preventWindowTouchMoveWhileDragging, { passive: false });
+
+    return () => {
+      html.style.overscrollBehaviorY = prevHtmlOverscroll;
+      body.style.overscrollBehaviorY = prevBodyOverscroll;
+      lampEl?.removeEventListener('touchmove', preventCordTouchMove);
+      cordEl?.removeEventListener('touchmove', preventCordTouchMove);
+      window.removeEventListener('touchmove', preventWindowTouchMoveWhileDragging);
+    };
   }, []);
 
   function toggleLamp() {
@@ -194,7 +232,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       {/* Kontainer Utama */}
       <main className="w-full max-w-5xl px-6 py-8 flex flex-col md:flex-row items-center justify-center gap-8 md:gap-16 relative z-10">
         {/* Bagian Kiri: Lampu Interaktif */}
-        <section className="lamp-container" aria-label="Lampu Interaktif">
+        <section ref={lampContainerRef} className="lamp-container" aria-label="Lampu Interaktif">
           <div className="light-cone" />
           <div className="lamp-shade" />
           <div className="lamp-bulb" />
@@ -216,9 +254,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           >
             <div className="cord-line" style={{ height: `${cordHeight}px` }} />
             <div className="cord-handle" />
+            <div className="pull-hint">Tarik tali ke bawah ↓</div>
           </div>
-
-          <div className="pull-hint">Tarik tali ke bawah ↓</div>
 
           <div className="lamp-stand" />
           <div className="lamp-base" />
