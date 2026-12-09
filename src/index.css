@@ -178,9 +178,10 @@ body:has(.lamp-scene) {
   min-height: 100dvh;
   width: 100%;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
   align-items: center;
   overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: none;
   overscroll-behavior-y: none;
   transition: background-color 0.7s cubic-bezier(0.4, 0, 0.2, 1);
@@ -537,15 +538,36 @@ body:has(.lamp-scene) {
   transform: translateY(0.5px);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .lamp-container {
-    transform: scale(0.76);
-    transform-origin: center center;
-    margin-top: -54px;
-    margin-bottom: -58px;
+    transform: scale(0.62);
+    transform-origin: top center;
+    margin-top: -6px;
+    margin-bottom: -163px;
   }
   .lamp-login-card {
-    padding: 24px 20px;
+    padding: 18px 18px;
+    border-radius: 18px;
+  }
+  .lamp-form-input {
+    padding: 9.5px 38px 9.5px 38px;
+    font-size: 13px;
+  }
+  .lamp-btn-signin {
+    padding: 10.5px 14px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 767px) and (max-height: 700px) {
+  .lamp-container {
+    transform: scale(0.54);
+    transform-origin: top center;
+    margin-top: -8px;
+    margin-bottom: -198px;
+  }
+  .lamp-login-card {
+    padding: 16px 16px;
   }
 }
 

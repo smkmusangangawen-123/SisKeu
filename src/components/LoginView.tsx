@@ -230,7 +230,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       <div className="lamp-ambient-glow" aria-hidden="true" />
 
       {/* Kontainer Utama */}
-      <main className="w-full max-w-5xl px-6 py-8 flex flex-col md:flex-row items-center justify-center gap-8 md:gap-16 relative z-10">
+      <main className="my-auto w-full max-w-5xl px-4 py-4 md:px-6 md:py-8 flex flex-col md:flex-row items-center justify-center gap-3 md:gap-16 relative z-10">
         {/* Bagian Kiri: Lampu Interaktif */}
         <section ref={lampContainerRef} className="lamp-container" aria-label="Lampu Interaktif">
           <div className="light-cone" />
@@ -267,8 +267,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           className="lamp-login-card"
           aria-hidden={!isLampOn}
         >
-          <div className="text-center mb-6">
-            <div className="w-20 h-20 mx-auto mb-3 rounded-full flex items-center justify-center bg-slate-900/60 border border-cyan-400/25 p-1 shadow-[0_0_24px_rgba(34,211,238,0.22)]">
+          <div className="text-center mb-4 md:mb-6">
+            <div className="w-14 h-14 md:w-20 md:h-20 mx-auto mb-2 md:mb-3 rounded-full flex items-center justify-center bg-slate-900/60 border border-cyan-400/25 p-1 shadow-[0_0_24px_rgba(34,211,238,0.22)]">
               {!imgFailed ? (
                 <img
                   src={loginLogoSrc}
@@ -278,18 +278,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   className="w-full h-full object-contain rounded-full"
                 />
               ) : (
-                <Shield className="w-9 h-9 text-cyan-300" />
+                <Shield className="w-7 h-7 md:w-9 md:h-9 text-cyan-300" />
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+            <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-white">
               {displaySchoolName || 'SIAKAD Keuangan Sekolah'}
             </h1>
-            <p className="text-xs text-cyan-300/85 mt-1">
+            <p className="text-[11px] sm:text-xs text-cyan-300/85 mt-0.5 sm:mt-1">
               Sistem Informasi Keuangan &amp; Tagihan Siswa
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <form onSubmit={handleSubmit} className="space-y-3 md:space-y-4" noValidate>
             <div className="lamp-input-group">
               <input
                 ref={usernameInputRef}
