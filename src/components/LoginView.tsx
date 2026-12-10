@@ -282,7 +282,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               )}
             </div>
             <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-white">
-              {displaySchoolName || 'SIAKAD Keuangan Sekolah'}
+              {displaySchoolName || 'SisKeu Musanga'}
             </h1>
             <p className="text-[11px] sm:text-xs text-cyan-300/85 mt-0.5 sm:mt-1">
               Sistem Informasi Keuangan &amp; Tagihan Siswa

@@ -7631,7 +7631,7 @@ async function startServer() {
     }
   }
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`SIAKAD Keuangan server running on http://0.0.0.0:${PORT}`);
+    console.log(`SisKeu Musanga server running on http://0.0.0.0:${PORT}`);
   });
 }
 if (!isVercelRuntime()) {

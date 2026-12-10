@@ -157,7 +157,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <FileSpreadsheet className="w-4 h-4 text-white" />
               </div>
             )}
-            <span className="truncate">{schoolName || 'SIAKAD Keuangan'}</span>
+            <span className="truncate">{schoolName || 'SisKeu Musanga'}</span>
           </div>
           <p className="text-xs text-slate-300 mt-1.5 truncate">{ROLE_LABELS[user.role]}</p>
         </div>

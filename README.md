@@ -1,4 +1,4 @@
-# SIAKAD Keuangan Sekolah
+# SisKeu Musanga
 
 Sistem informasi manajemen keuangan dan tagihan siswa terpadu multi-kampus (**SMK Muhammadiyah Ngawen**) berbasis React, TypeScript, Tailwind CSS, Express, dan SQLite (`better-sqlite3`).
 

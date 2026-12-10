@@ -171,7 +171,7 @@ export default function App() {
         {/* Top Bar Contract: 3 clean single-line zones */}
         <header className="bg-white/[0.04] backdrop-blur-xl border-b border-white/10 px-6 py-3.5 flex items-center justify-between gap-8 no-print">
           <div className="text-sm font-semibold text-white whitespace-nowrap truncate">
-            Keuangan Sekolah / {SECTION_TITLES[activeSection]}
+            SisKeu Musanga / {SECTION_TITLES[activeSection]}
           </div>
 
           <div className="hidden sm:flex items-center gap-2 text-xs text-slate-300 whitespace-nowrap shrink-0">
